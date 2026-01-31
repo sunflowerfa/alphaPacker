@@ -276,13 +276,13 @@ static void *proxy_source_create(obs_data_t *settings, obs_source_t *context)
 {
 	UNUSED_PARAMETER(settings);
 	UNUSED_PARAMETER(context);
-	/* Just return non-null to indicate success */
-	return (void*)1;
+	/* Allocate minimal data structure to satisfy OBS requirements */
+	return bzalloc(1);
 }
 
 static void proxy_source_destroy(void *data)
 {
-	UNUSED_PARAMETER(data);
+	bfree(data);
 }
 
 static uint32_t proxy_source_get_width(void *data)
@@ -310,16 +310,20 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(effect);
 
-	if (!g_recording_instance || !g_recording_instance->target_source)
+	if (!g_recording_instance || !g_recording_instance->target_source) {
+		blog(LOG_DEBUG, "[alpha_packer] proxy_source_render: no recording instance or target source");
 		return;
+	}
 
 	struct alpha_packer_source_data *src = g_recording_instance;
 
 	uint32_t base_width = obs_source_get_base_width(src->target_source);
 	uint32_t base_height = obs_source_get_base_height(src->target_source);
 
-	if (base_width == 0 || base_height == 0)
+	if (base_width == 0 || base_height == 0) {
+		blog(LOG_DEBUG, "[alpha_packer] proxy_source_render: target source has zero dimensions");
 		return;
+	}
 
 	/* Use output dimensions (which may be aligned for hardware encoders) */
 	uint32_t out_width = src->output_width > 0 ? src->output_width : base_width;
@@ -328,8 +332,10 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	/* Render target source to texture */
 	gs_texrender_reset(src->texrender);
 
-	if (!gs_texrender_begin(src->texrender, base_width, base_height))
+	if (!gs_texrender_begin(src->texrender, base_width, base_height)) {
+		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: gs_texrender_begin failed");
 		return;
+	}
 
 	struct vec4 clear_color;
 	vec4_zero(&clear_color);
@@ -346,11 +352,18 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	gs_texrender_end(src->texrender);
 
 	gs_texture_t *tex = gs_texrender_get_texture(src->texrender);
-	if (!tex)
+	if (!tex) {
+		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: failed to get texture from texrender");
 		return;
+	}
 
 	/* Render packed output using alpha packer effect */
 	gs_effect_t *eff = src->effect;
+	if (!eff) {
+		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: effect is NULL");
+		return;
+	}
+
 	gs_eparam_t *image_param = gs_effect_get_param_by_name(eff, "image");
 	gs_effect_set_texture(image_param, tex);
 
@@ -753,6 +766,10 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 	/* Set proxy source as the view's main source (channel 0) */
 	obs_view_set_source(src->record_view, 0, src->proxy_source);
 
+	/* Explicitly activate proxy source to ensure it receives render callbacks */
+	obs_source_inc_active(src->proxy_source);
+	obs_source_inc_showing(src->proxy_source);
+
 	/* Configure video info for the view - use packed resolution */
 	struct obs_video_info view_ovi = ovi;
 	view_ovi.base_width = out_width;
@@ -973,6 +990,8 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 	if (obs_output_start(src->output)) {
 		src->recording = true;
 		src->record_start_time = os_gettime_ns();
+		blog(LOG_INFO, "[alpha_packer] Recording started: %ux%u, encoder=%s",
+		     src->output_width, src->output_height, encoder_id);
 	} else {
 		obs_encoder_release(src->video_encoder);
 		src->video_encoder = NULL;
@@ -1046,6 +1065,8 @@ static void alpha_source_finish_stop(struct alpha_packer_source_data *src)
 		obs_view_set_source(src->record_view, 0, NULL);
 	}
 	if (src->proxy_source) {
+		obs_source_dec_showing(src->proxy_source);
+		obs_source_dec_active(src->proxy_source);
 		obs_source_release(src->proxy_source);
 		src->proxy_source = NULL;
 	}
@@ -1149,6 +1170,11 @@ EXPORT void alpha_packer_start_recording(const char *source_name,
 			g_recording_instance = NULL;
 			return;
 		}
+
+		g_recording_instance->param_image = gs_effect_get_param_by_name(
+			g_recording_instance->effect, "image");
+		g_recording_instance->param_multiplier = gs_effect_get_param_by_name(
+			g_recording_instance->effect, "multiplier");
 	}
 
 	/* Set up source */
