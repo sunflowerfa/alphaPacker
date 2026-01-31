@@ -123,14 +123,26 @@ set_target_properties(${PLUGIN_NAME} PROPERTIES
     PREFIX ""
 )
 
-# Link Qt6 (only use for include paths on macOS, full link on other platforms)
+# Link Qt6 - use delay-load on Windows so DLLs are loaded from OBS at runtime
+# This avoids Qt version mismatch issues between build environment and OBS installation
 if(Qt6_FOUND)
     if(OS_MACOS)
         # On macOS, only use Qt6 for compilation (headers and MOC)
-        # Link against OBS's bundled Qt at runtime
+        # Link against OBS's bundled Qt frameworks at runtime
         target_include_directories(${PLUGIN_NAME} PRIVATE
             $<TARGET_PROPERTY:Qt6::Widgets,INTERFACE_INCLUDE_DIRECTORIES>
         )
+    elseif(OS_WINDOWS)
+        # On Windows, link Qt for symbols but delay-load DLLs from OBS at runtime
+        target_link_libraries(${PLUGIN_NAME} PRIVATE Qt6::Widgets)
+        if(MSVC)
+            target_link_options(${PLUGIN_NAME} PRIVATE
+                /DELAYLOAD:Qt6Core.dll
+                /DELAYLOAD:Qt6Gui.dll
+                /DELAYLOAD:Qt6Widgets.dll
+            )
+            target_link_libraries(${PLUGIN_NAME} PRIVATE delayimp)
+        endif()
     else()
         target_link_libraries(${PLUGIN_NAME} PRIVATE Qt6::Widgets)
     endif()
