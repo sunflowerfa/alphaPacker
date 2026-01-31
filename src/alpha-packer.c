@@ -17,6 +17,7 @@
 #include <util/platform.h>
 #include <media-io/video-io.h>
 #include <media-io/video-frame.h>
+#include <time.h>
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("obs-alpha-packer", "en-US")

@@ -31,13 +31,21 @@ jobs:
           Write-Host "Downloading OBS from: $obsUrl"
           Invoke-WebRequest -Uri $obsUrl -OutFile obs-studio.zip -UseBasicParsing
           Expand-Archive -Path obs-studio.zip -DestinationPath obs-studio-temp
+
+          # 查看解压后的内容
+          Write-Host "Extracted contents:"
+          Get-ChildItem obs-studio-temp -Recurse -Depth 2 | Select-Object FullName
+
+          # 移动内容
           $extractedDir = Get-ChildItem obs-studio-temp -Directory | Select-Object -First 1
           if ($extractedDir) {
             Move-Item $extractedDir.FullName obs-studio
           } else {
-            Move-Item obs-studio-temp obs-studio
+            Rename-Item obs-studio-temp obs-studio
           }
-          Write-Host "OBS extracted"
+
+          Write-Host "OBS directory structure:"
+          Get-ChildItem obs-studio -Recurse -Depth 2 | Select-Object FullName
 
       - name: Download OBS SDK Headers
         shell: pwsh
@@ -74,12 +82,17 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path "obs-studio/lib" -Force | Out-Null
-          $binDir = "obs-studio/bin/64bit"
           $libDir = "obs-studio/lib"
 
-          if (Test-Path "$binDir/obs.dll") {
-            Write-Host "Creating obs.lib from obs.dll"
+          # 查找 obs.dll 的实际位置
+          Write-Host "Searching for obs.dll..."
+          $obsDll = Get-ChildItem -Recurse -Filter "obs.dll" obs-studio | Select-Object -First 1
 
+          if ($obsDll) {
+            Write-Host "Found obs.dll at: $($obsDll.FullName)"
+            $binDir = $obsDll.DirectoryName
+
+            Write-Host "Creating obs.lib from obs.dll"
             $defLines = @(
               "LIBRARY obs"
               "EXPORTS"
@@ -170,13 +183,17 @@ jobs:
             )
             $defLines -join "`n" | Out-File -FilePath "$libDir/obs.def" -Encoding ASCII
             lib /def:"$libDir/obs.def" /out:"$libDir/obs.lib" /machine:x64
-
-            if (Test-Path "$libDir/obs.lib") {
-              Write-Host "obs.lib created successfully"
-            }
+            Write-Host "obs.lib created: $(Test-Path "$libDir/obs.lib")"
+          } else {
+            Write-Error "obs.dll not found!"
+            exit 1
           }
 
-          if (Test-Path "$binDir/obs-frontend-api.dll") {
+          # 查找 obs-frontend-api.dll
+          $frontendDll = Get-ChildItem -Recurse -Filter "obs-frontend-api.dll" obs-studio | Select-Object -First 1
+
+          if ($frontendDll) {
+            Write-Host "Found obs-frontend-api.dll at: $($frontendDll.FullName)"
             Write-Host "Creating obs-frontend-api.lib"
 
             $defLines = @(
@@ -192,13 +209,10 @@ jobs:
             )
             $defLines -join "`n" | Out-File -FilePath "$libDir/obs-frontend-api.def" -Encoding ASCII
             lib /def:"$libDir/obs-frontend-api.def" /out:"$libDir/obs-frontend-api.lib" /machine:x64
-
-            if (Test-Path "$libDir/obs-frontend-api.lib") {
-              Write-Host "obs-frontend-api.lib created successfully"
-            }
+            Write-Host "obs-frontend-api.lib created: $(Test-Path "$libDir/obs-frontend-api.lib")"
           }
 
-          Write-Host "Library files:"
+          Write-Host "Library files in $libDir :"
           Get-ChildItem $libDir
 
       - name: Setup Qt
