@@ -37,17 +37,15 @@ MinVersion=10.0
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+; Chinese language file needs to be downloaded separately for CI
+; Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Messages]
 english.SelectDirLabel3=Please select the OBS Studio installation folder.
-chinesesimplified.SelectDirLabel3=请选择 OBS Studio 的安装目录。
 
 [CustomMessages]
 english.OBSNotFound=OBS Studio was not found in the selected folder.%nPlease select the correct OBS installation directory.
 english.PluginInstalled=OBS Alpha Packer has been installed successfully!%n%nPlease restart OBS Studio to load the plugin.
-chinesesimplified.OBSNotFound=在所选文件夹中未找到 OBS Studio。%n请选择正确的 OBS 安装目录。
-chinesesimplified.PluginInstalled=OBS Alpha Packer 安装成功！%n%n请重启 OBS Studio 以加载插件。
 
 [Files]
 ; Plugin DLL
