@@ -6,7 +6,7 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
-  workflow_dispatch:  # 允许手动触发
+  workflow_dispatch:
 
 env:
   PLUGIN_NAME: obs-alpha-packer
@@ -18,8 +18,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
@@ -37,10 +35,19 @@ jobs:
           Expand-Archive -Path obs-studio.zip -DestinationPath obs-studio-extracted
 
           # 移动到标准位置
-          Move-Item obs-studio-extracted\* obs-studio -Force
+          $extractedDir = Get-ChildItem obs-studio-extracted | Select-Object -First 1
+          if ($extractedDir) {
+            Move-Item "$($extractedDir.FullName)\*" obs-studio -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path obs-studio)) {
+              New-Item -ItemType Directory -Path obs-studio -Force
+              Move-Item "obs-studio-extracted\*" obs-studio -Force
+            }
+          } else {
+            New-Item -ItemType Directory -Path obs-studio -Force
+            Move-Item "obs-studio-extracted\*" obs-studio -Force
+          }
 
           Write-Host "OBS extracted to: $pwd\obs-studio"
-          Get-ChildItem obs-studio -Recurse -Depth 2 | Select-Object FullName
 
       - name: Download OBS SDK Headers
         run: |
@@ -49,29 +56,25 @@ jobs:
 
           # 创建 include 目录结构
           New-Item -ItemType Directory -Path "obs-studio\include\obs" -Force
+          New-Item -ItemType Directory -Path "obs-studio\include\util" -Force
+          New-Item -ItemType Directory -Path "obs-studio\include\graphics" -Force
+          New-Item -ItemType Directory -Path "obs-studio\include\media-io" -Force
+          New-Item -ItemType Directory -Path "obs-studio\include\callback" -Force
 
           # 复制 libobs 头文件
           Copy-Item obs-studio-src\libobs\*.h obs-studio\include\obs\ -Force
-          Copy-Item obs-studio-src\libobs\util\*.h obs-studio\include\obs\ -Force -ErrorAction SilentlyContinue
-          Copy-Item obs-studio-src\libobs\graphics\*.h obs-studio\include\obs\ -Force -ErrorAction SilentlyContinue
-          Copy-Item obs-studio-src\libobs\media-io\*.h obs-studio\include\obs\ -Force -ErrorAction SilentlyContinue
-          Copy-Item obs-studio-src\libobs\callback\*.h obs-studio\include\obs\ -Force -ErrorAction SilentlyContinue
+          Copy-Item obs-studio-src\libobs\util\*.h obs-studio\include\util\ -Force
+          Copy-Item obs-studio-src\libobs\graphics\*.h obs-studio\include\graphics\ -Force
+          Copy-Item obs-studio-src\libobs\media-io\*.h obs-studio\include\media-io\ -Force
+          Copy-Item obs-studio-src\libobs\callback\*.h obs-studio\include\callback\ -Force
 
           # 复制 obs-frontend-api 头文件
           Copy-Item obs-studio-src\UI\obs-frontend-api\*.h obs-studio\include\obs\ -Force
 
-          # 创建 lib 目录并复制库文件
+          # 创建 lib 目录
           New-Item -ItemType Directory -Path "obs-studio\lib" -Force
 
-          # 从 bin 目录复制 DLL（用于链接）
-          if (Test-Path "obs-studio\bin\64bit\obs.dll") {
-            Copy-Item obs-studio\bin\64bit\obs.dll obs-studio\lib\ -Force
-          }
-          if (Test-Path "obs-studio\bin\64bit\obs-frontend-api.dll") {
-            Copy-Item obs-studio\bin\64bit\obs-frontend-api.dll obs-studio\lib\ -Force
-          }
-
-          Write-Host "OBS SDK prepared"
+          Write-Host "OBS SDK headers prepared"
 
       - name: Setup Qt
         uses: jurplel/install-qt-action@v4
@@ -80,7 +83,6 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2019_64'
-          modules: 'qtbase'
 
       - name: Configure CMake
         run: |
@@ -99,7 +101,19 @@ jobs:
           New-Item -ItemType Directory -Path "$installDir\data\locale" -Force
 
           # 复制 DLL
-          Copy-Item build\Release\obs-alpha-packer.dll "$installDir\bin\64bit\"
+          $dllPath = "build\Release\obs-alpha-packer.dll"
+          if (Test-Path $dllPath) {
+            Copy-Item $dllPath "$installDir\bin\64bit\"
+            Write-Host "Copied DLL from: $dllPath"
+          } else {
+            Write-Host "Looking for DLL..."
+            Get-ChildItem -Recurse -Filter "*.dll" build | ForEach-Object { Write-Host $_.FullName }
+            $foundDll = Get-ChildItem -Recurse -Filter "obs-alpha-packer.dll" build | Select-Object -First 1
+            if ($foundDll) {
+              Copy-Item $foundDll.FullName "$installDir\bin\64bit\"
+              Write-Host "Copied DLL from: $($foundDll.FullName)"
+            }
+          }
 
           # 复制数据文件
           Copy-Item data\alpha-packer.effect "$installDir\data\"
@@ -120,6 +134,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Clean build directory
+        run: rm -rf build
+
       - name: Install Dependencies
         run: |
           brew install cmake qt@6
@@ -133,7 +150,7 @@ jobs:
           cmake -B build \
             -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)" \
             -DOBS_APP_PATH="/Applications/OBS.app" \
-            -DOBS_SDK_PATH="../obs-studio-sdk"
+            -DOBS_SDK_PATH="${{ github.workspace }}/../obs-studio-sdk"
 
       - name: Build
         run: cmake --build build --config Release

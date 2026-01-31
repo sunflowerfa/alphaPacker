@@ -1,9 +1,0 @@
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/obs-alpha-packer.dir
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/edit_cache.dir
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/rebuild_cache.dir
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/list_install_components.dir
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/install.dir
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/install/local.dir
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/install/strip.dir
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/obs-alpha-packer_autogen_timestamp_deps.dir
-/Volumes/ZHITAI-2T-01/Code/bianma/obs-alpha-packer/build/CMakeFiles/obs-alpha-packer_autogen.dir
