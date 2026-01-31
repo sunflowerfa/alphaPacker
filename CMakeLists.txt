@@ -155,7 +155,9 @@ else()
 
     target_include_directories(${PLUGIN_NAME} PRIVATE
         "${OBS_INCLUDE_DIR}"
+        "${OBS_INCLUDE_DIR}/obs"
         "${CMAKE_SOURCE_DIR}/../obs-studio-sdk/UI/obs-frontend-api"
+        "${CMAKE_SOURCE_DIR}/../obs-studio-sdk/libobs"
     )
 
     if(OS_MACOS)

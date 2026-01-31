@@ -44,20 +44,28 @@ jobs:
         run: |
           git clone --depth 1 --branch ${{ env.OBS_VERSION }} https://github.com/obsproject/obs-studio.git obs-studio-src
 
-          New-Item -ItemType Directory -Path "obs-studio/include/obs" -Force | Out-Null
-          New-Item -ItemType Directory -Path "obs-studio/include/util" -Force | Out-Null
-          New-Item -ItemType Directory -Path "obs-studio/include/graphics" -Force | Out-Null
-          New-Item -ItemType Directory -Path "obs-studio/include/media-io" -Force | Out-Null
-          New-Item -ItemType Directory -Path "obs-studio/include/callback" -Force | Out-Null
+          # 创建 include 目录（头文件直接放在 include/ 下，不是 include/obs/）
+          New-Item -ItemType Directory -Path "obs-studio/include" -Force | Out-Null
 
-          Copy-Item obs-studio-src/libobs/*.h obs-studio/include/obs/ -Force
-          Copy-Item obs-studio-src/libobs/util/*.h obs-studio/include/util/ -Force
-          Copy-Item obs-studio-src/libobs/graphics/*.h obs-studio/include/graphics/ -Force
-          Copy-Item obs-studio-src/libobs/media-io/*.h obs-studio/include/media-io/ -Force
-          Copy-Item obs-studio-src/libobs/callback/*.h obs-studio/include/callback/ -Force
-          Copy-Item obs-studio-src/UI/obs-frontend-api/*.h obs-studio/include/obs/ -Force
+          # 复制所有 libobs 头文件到 include/
+          Copy-Item obs-studio-src/libobs/*.h obs-studio/include/ -Force
+
+          # 复制子目录的头文件
+          Copy-Item obs-studio-src/libobs/util/*.h obs-studio/include/ -Force
+          Copy-Item obs-studio-src/libobs/graphics/*.h obs-studio/include/ -Force
+          Copy-Item obs-studio-src/libobs/media-io/*.h obs-studio/include/ -Force
+          Copy-Item obs-studio-src/libobs/callback/*.h obs-studio/include/ -Force
+
+          # 复制 obs-frontend-api 头文件
+          Copy-Item obs-studio-src/UI/obs-frontend-api/*.h obs-studio/include/ -Force
+
+          # 创建 obs 子目录用于 CMake 检测
+          New-Item -ItemType Directory -Path "obs-studio/include/obs" -Force | Out-Null
+          Copy-Item obs-studio/include/*.h obs-studio/include/obs/ -Force
 
           Write-Host "OBS SDK headers prepared"
+          Write-Host "Headers in include/:"
+          Get-ChildItem obs-studio/include/*.h | Select-Object Name
 
       - name: Create Import Libraries
         shell: pwsh
