@@ -43,3 +43,11 @@ Makefile
 # Package files
 *.zip
 *.tar.gz
+
+# Installer generated files
+installer/files/
+installer/output/
+
+# Installer generated files
+installer/files/
+installer/output/

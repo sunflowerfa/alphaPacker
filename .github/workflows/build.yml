@@ -176,31 +176,68 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
-      - name: Package
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y
+          Write-Host "Inno Setup installed"
+
+      - name: Prepare Installer Files
+        shell: pwsh
+        run: |
+          $installerDir = "installer"
+          $filesDir = "$installerDir/files"
+
+          # 创建目录
+          New-Item -ItemType Directory -Path "$filesDir/data/locale" -Force | Out-Null
+
+          # 复制 DLL
+          $foundDll = Get-ChildItem -Recurse -Filter "obs-alpha-packer.dll" build | Select-Object -First 1
+          if ($foundDll) {
+            Copy-Item $foundDll.FullName "$filesDir/"
+            Write-Host "Copied DLL: $($foundDll.FullName)"
+          } else {
+            Write-Error "DLL not found!"
+            exit 1
+          }
+
+          # 复制数据文件
+          Copy-Item "data/alpha-packer.effect" "$filesDir/data/"
+          Copy-Item "data/locale/*.ini" "$filesDir/data/locale/"
+
+          Write-Host "Installer files prepared:"
+          Get-ChildItem -Recurse $filesDir
+
+      - name: Build Installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "installer/obs-alpha-packer.iss"
+
+          Write-Host "Installer created:"
+          Get-ChildItem "installer/output/"
+
+      - name: Package (ZIP backup)
         shell: pwsh
         run: |
           $installDir = "install/obs-alpha-packer"
           New-Item -ItemType Directory -Path "$installDir/bin/64bit" -Force | Out-Null
           New-Item -ItemType Directory -Path "$installDir/data/locale" -Force | Out-Null
 
-          Write-Host "Searching for built DLL..."
           $foundDll = Get-ChildItem -Recurse -Filter "obs-alpha-packer.dll" build | Select-Object -First 1
-          if ($foundDll) {
-            Copy-Item $foundDll.FullName "$installDir/bin/64bit/"
-            Write-Host "Copied DLL from: $($foundDll.FullName)"
-          } else {
-            Write-Error "DLL not found!"
-            exit 1
-          }
-
+          Copy-Item $foundDll.FullName "$installDir/bin/64bit/"
           Copy-Item data/alpha-packer.effect "$installDir/data/"
           Copy-Item data/locale/*.ini "$installDir/data/locale/"
 
           Compress-Archive -Path install/obs-alpha-packer -DestinationPath obs-alpha-packer-windows-x64.zip
 
-          Write-Host "Package created"
+      - name: Upload Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-alpha-packer-windows-installer
+          path: installer/output/*.exe
 
-      - name: Upload Artifact
+      - name: Upload ZIP
         uses: actions/upload-artifact@v4
         with:
           name: obs-alpha-packer-windows-x64
@@ -252,7 +289,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download Windows Artifact
+      - name: Download Windows Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: obs-alpha-packer-windows-installer
+
+      - name: Download Windows ZIP
         uses: actions/download-artifact@v4
         with:
           name: obs-alpha-packer-windows-x64
@@ -266,6 +308,7 @@ jobs:
         uses: softprops/action-gh-release@v1
         with:
           files: |
+            *.exe
             obs-alpha-packer-windows-x64.zip
             obs-alpha-packer-macos.zip
           draft: false
