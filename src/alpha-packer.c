@@ -1,5 +1,6 @@
 /*
  * OBS Alpha Packer Plugin
+ * Author: 葵花fa
  *
  * This plugin provides:
  * 1. Alpha Packer Filter - Simple filter to pack alpha channel
@@ -668,6 +669,57 @@ static bool is_hevc_encoder(const char *encoder_id)
 	return strstr(encoder_id, "hevc") != NULL;
 }
 
+/* Helper: Check if encoder is H.264 encoder (software or hardware) */
+static bool is_h264_encoder(const char *encoder_id)
+{
+	if (!encoder_id)
+		return false;
+	return strstr(encoder_id, "x264") != NULL ||
+	       strstr(encoder_id, "h264") != NULL ||
+	       strstr(encoder_id, "avc") != NULL ||
+	       (strstr(encoder_id, "nvenc") != NULL &&
+	        strstr(encoder_id, "hevc") == NULL &&
+	        strstr(encoder_id, "av1") == NULL);
+}
+
+/* Helper: Calculate H.264 macroblocks for given resolution
+ * H.264 Level 6.2 (highest) supports max 139,264 macroblocks per frame
+ * Each macroblock is 16x16 pixels */
+static uint32_t calculate_h264_macroblocks(uint32_t width, uint32_t height)
+{
+	uint32_t mb_width = (width + 15) / 16;
+	uint32_t mb_height = (height + 15) / 16;
+	return mb_width * mb_height;
+}
+
+/* H.264 Level 6.2 maximum macroblocks per frame */
+#define H264_LEVEL_62_MAX_MACROBLOCKS 139264
+
+/* Helper: Check if resolution exceeds H.264 limits */
+static bool exceeds_h264_limits(uint32_t width, uint32_t height)
+{
+	return calculate_h264_macroblocks(width, height) > H264_LEVEL_62_MAX_MACROBLOCKS;
+}
+
+/* Helper: Get best available HEVC/AV1 encoder for fallback on Windows */
+static const char *get_windows_hevc_fallback_encoder(void)
+{
+	/* Try NVENC HEVC first (most common) */
+	if (obs_get_encoder_caps("obs_nvenc_hevc_tex"))
+		return "obs_nvenc_hevc_tex";
+	/* Try NVENC AV1 (newer cards) */
+	if (obs_get_encoder_caps("obs_nvenc_av1_tex"))
+		return "obs_nvenc_av1_tex";
+	/* Try QSV HEVC */
+	if (obs_get_encoder_caps("obs_qsv11_hevc"))
+		return "obs_qsv11_hevc";
+	/* Try AMF HEVC */
+	if (obs_get_encoder_caps("h265_texture_amf"))
+		return "h265_texture_amf";
+	/* No hardware HEVC available */
+	return NULL;
+}
+
 /* Recording functions */
 static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 {
@@ -727,6 +779,28 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		                  "height %u, falling back to HEVC hardware encoder",
 		                  out_height);
 		encoder_id = "com.apple.videotoolbox.videoencoder.ave.hevc";
+	}
+#elif defined(_WIN32)
+	/* Windows: Check H.264 level limits for both software and hardware encoders
+	 * H.264 Level 6.2 (highest) supports max 139,264 macroblocks (approx 8K)
+	 * For alpha packer, resolution is doubled in height, so 8K source = 8K x 8640 */
+	if (is_h264_encoder(encoder_id) && exceeds_h264_limits(out_width, out_height)) {
+		uint32_t macroblocks = calculate_h264_macroblocks(out_width, out_height);
+		blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u (%u macroblocks) exceeds "
+		                  "H.264 Level 6.2 limit (%u macroblocks)",
+		                  out_width, out_height, macroblocks, H264_LEVEL_62_MAX_MACROBLOCKS);
+
+		/* Try to find a HEVC/AV1 hardware encoder as fallback */
+		const char *fallback = get_windows_hevc_fallback_encoder();
+		if (fallback) {
+			blog(LOG_INFO, "[alpha_packer] Falling back to encoder: %s", fallback);
+			encoder_id = fallback;
+		} else {
+			blog(LOG_ERROR, "[alpha_packer] No suitable encoder found for resolution %ux%u. "
+			                "Please reduce source resolution or use HEVC/AV1 encoder.",
+			                out_width, out_height);
+			return;
+		}
 	}
 #endif
 

@@ -1,5 +1,6 @@
 /*
  * OBS Alpha Packer - Dock Control Panel Implementation
+ * Author: 葵花fa
  */
 
 #include "alpha-packer-dock.hpp"
@@ -244,6 +245,12 @@ void AlphaPackerDock::setupUI()
 	mainLayout->addWidget(recordButton);
 
 	mainLayout->addStretch();
+
+	// Author info
+	QLabel *authorLabel = new QLabel(QString::fromUtf8("Author: 葵花fa"));
+	authorLabel->setAlignment(Qt::AlignCenter);
+	authorLabel->setStyleSheet("color: #888888; font-size: 11px;");
+	mainLayout->addWidget(authorLabel);
 
 	// Initialize visibility based on rate control
 	updateRateControlVisibility();

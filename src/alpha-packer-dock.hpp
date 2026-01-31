@@ -1,5 +1,6 @@
 /*
  * OBS Alpha Packer - Dock Control Panel
+ * Author: 葵花fa
  *
  * This file defines the Qt-based Dock widget that provides
  * a standalone control panel for Alpha Packer recording.
