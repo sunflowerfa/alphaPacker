@@ -1,0 +1,177 @@
+name: Build OBS Alpha Packer
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:  # 允许手动触发
+
+env:
+  PLUGIN_NAME: obs-alpha-packer
+  OBS_VERSION: 31.0.0
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download OBS Studio
+        run: |
+          # 下载 OBS Studio 安装包
+          $obsUrl = "https://github.com/obsproject/obs-studio/releases/download/${{ env.OBS_VERSION }}/OBS-Studio-${{ env.OBS_VERSION }}-Windows.zip"
+          Write-Host "Downloading OBS from: $obsUrl"
+          Invoke-WebRequest -Uri $obsUrl -OutFile obs-studio.zip -UseBasicParsing
+
+          # 解压
+          Expand-Archive -Path obs-studio.zip -DestinationPath obs-studio-extracted
+
+          # 移动到标准位置
+          Move-Item obs-studio-extracted\* obs-studio -Force
+
+          Write-Host "OBS extracted to: $pwd\obs-studio"
+          Get-ChildItem obs-studio -Recurse -Depth 2 | Select-Object FullName
+
+      - name: Download OBS SDK Headers
+        run: |
+          # 下载 OBS 源码获取头文件
+          git clone --depth 1 --branch ${{ env.OBS_VERSION }} https://github.com/obsproject/obs-studio.git obs-studio-src
+
+          # 创建 include 目录结构
+          New-Item -ItemType Directory -Path "obs-studio\include\obs" -Force
+
+          # 复制 libobs 头文件
+          Copy-Item obs-studio-src\libobs\*.h obs-studio\include\obs\ -Force
+          Copy-Item obs-studio-src\libobs\util\*.h obs-studio\include\obs\ -Force -ErrorAction SilentlyContinue
+          Copy-Item obs-studio-src\libobs\graphics\*.h obs-studio\include\obs\ -Force -ErrorAction SilentlyContinue
+          Copy-Item obs-studio-src\libobs\media-io\*.h obs-studio\include\obs\ -Force -ErrorAction SilentlyContinue
+          Copy-Item obs-studio-src\libobs\callback\*.h obs-studio\include\obs\ -Force -ErrorAction SilentlyContinue
+
+          # 复制 obs-frontend-api 头文件
+          Copy-Item obs-studio-src\UI\obs-frontend-api\*.h obs-studio\include\obs\ -Force
+
+          # 创建 lib 目录并复制库文件
+          New-Item -ItemType Directory -Path "obs-studio\lib" -Force
+
+          # 从 bin 目录复制 DLL（用于链接）
+          if (Test-Path "obs-studio\bin\64bit\obs.dll") {
+            Copy-Item obs-studio\bin\64bit\obs.dll obs-studio\lib\ -Force
+          }
+          if (Test-Path "obs-studio\bin\64bit\obs-frontend-api.dll") {
+            Copy-Item obs-studio\bin\64bit\obs-frontend-api.dll obs-studio\lib\ -Force
+          }
+
+          Write-Host "OBS SDK prepared"
+
+      - name: Setup Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.6.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2019_64'
+          modules: 'qtbase'
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 `
+            -DOBS_DIR="${{ github.workspace }}\obs-studio" `
+            -DCMAKE_PREFIX_PATH="${{ env.Qt6_DIR }}"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Package
+        run: |
+          # 创建安装目录结构
+          $installDir = "install\obs-alpha-packer"
+          New-Item -ItemType Directory -Path "$installDir\bin\64bit" -Force
+          New-Item -ItemType Directory -Path "$installDir\data\locale" -Force
+
+          # 复制 DLL
+          Copy-Item build\Release\obs-alpha-packer.dll "$installDir\bin\64bit\"
+
+          # 复制数据文件
+          Copy-Item data\alpha-packer.effect "$installDir\data\"
+          Copy-Item data\locale\*.ini "$installDir\data\locale\"
+
+          # 创建 ZIP
+          Compress-Archive -Path install\obs-alpha-packer -DestinationPath obs-alpha-packer-windows-x64.zip
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-alpha-packer-windows-x64
+          path: obs-alpha-packer-windows-x64.zip
+
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          brew install cmake qt@6
+
+      - name: Download OBS SDK
+        run: |
+          git clone --depth 1 --branch ${{ env.OBS_VERSION }} https://github.com/obsproject/obs-studio.git ../obs-studio-sdk
+
+      - name: Configure
+        run: |
+          cmake -B build \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)" \
+            -DOBS_APP_PATH="/Applications/OBS.app" \
+            -DOBS_SDK_PATH="../obs-studio-sdk"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Package
+        run: |
+          mkdir -p install
+          cp -R build/obs-alpha-packer.plugin install/
+          cd install && zip -r ../obs-alpha-packer-macos.zip obs-alpha-packer.plugin
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-alpha-packer-macos
+          path: obs-alpha-packer-macos.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: obs-alpha-packer-windows-x64
+
+      - name: Download macOS Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: obs-alpha-packer-macos
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            obs-alpha-packer-windows-x64.zip
+            obs-alpha-packer-macos.zip
+          draft: false
+          prerelease: false

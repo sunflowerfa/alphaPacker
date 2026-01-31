@@ -1,0 +1,74 @@
+/*
+ * OBS Alpha Packer - Dock Control Panel
+ *
+ * This file defines the Qt-based Dock widget that provides
+ * a standalone control panel for Alpha Packer recording.
+ */
+
+#pragma once
+
+#include <QWidget>
+#include <QComboBox>
+#include <QPushButton>
+#include <QLabel>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <QTimer>
+
+class AlphaPackerDock : public QWidget {
+	Q_OBJECT
+
+public:
+	explicit AlphaPackerDock(QWidget *parent = nullptr);
+	~AlphaPackerDock();
+
+private slots:
+	void onRecordButtonClicked();
+	void onSourceChanged(int index);
+	void onBrowseClicked();
+	void onRateControlChanged(int index);
+	void updateRecordTime();
+	void refreshSourceList();
+	void checkStopComplete();
+
+private:
+	void setupUI();
+	void setRecordingState(bool recording);
+	void updateRateControlVisibility();
+	void loadSettings();
+	void saveSettings();
+
+	// UI elements
+	QComboBox *sourceCombo;       // Source selection
+	QPushButton *recordButton;    // Record button
+	QLabel *statusLabel;          // Status label (Recording/Stopped)
+	QLabel *timeLabel;            // Duration display (00:00:00)
+	QLabel *recordingIndicator;   // Red dot indicator
+
+	// Settings section
+	QLineEdit *outputPathEdit;    // Output path
+	QPushButton *browseButton;    // Browse button
+	QComboBox *encoderCombo;      // Encoder selection
+	QComboBox *rateControlCombo;  // Rate control
+	QComboBox *outputScaleCombo;  // Output scale
+	QComboBox *fpsModeCombo;      // FPS mode
+	QSpinBox *bitrateSpinBox;     // Bitrate
+	QSpinBox *cqpSpinBox;         // CQP value
+	QLabel *bitrateLabel;         // Bitrate label
+	QLabel *cqpLabel;             // CQP label
+
+	// Timers
+	QTimer *updateTimer;
+	QTimer *stopCheckTimer;
+
+	// State
+	bool isRecording;
+	bool isStopping;
+	int stopCheckCount;
+	uint64_t recordStartTime;
+};
+
+// C interface for creating dock from C code
+extern "C" {
+	void alpha_packer_create_dock(void);
+}
