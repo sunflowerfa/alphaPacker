@@ -281,6 +281,7 @@ elseif(OS_WINDOWS)
 
     install(TARGETS ${PLUGIN_NAME}
         RUNTIME DESTINATION "${PLUGIN_INSTALL_DIR}"
+        LIBRARY DESTINATION "${PLUGIN_INSTALL_DIR}"
     )
 
     install(FILES data/alpha-packer.effect

@@ -32,29 +32,25 @@ jobs:
           Invoke-WebRequest -Uri $obsUrl -OutFile obs-studio.zip -UseBasicParsing
 
           # 解压
-          Expand-Archive -Path obs-studio.zip -DestinationPath obs-studio-extracted
+          Expand-Archive -Path obs-studio.zip -DestinationPath obs-studio-temp
 
-          # 移动到标准位置
-          $extractedDir = Get-ChildItem obs-studio-extracted | Select-Object -First 1
+          # 找到解压后的目录并重命名
+          $extractedDir = Get-ChildItem obs-studio-temp -Directory | Select-Object -First 1
           if ($extractedDir) {
-            Move-Item "$($extractedDir.FullName)\*" obs-studio -Force -ErrorAction SilentlyContinue
-            if (-not (Test-Path obs-studio)) {
-              New-Item -ItemType Directory -Path obs-studio -Force
-              Move-Item "obs-studio-extracted\*" obs-studio -Force
-            }
+            Move-Item $extractedDir.FullName obs-studio
           } else {
-            New-Item -ItemType Directory -Path obs-studio -Force
-            Move-Item "obs-studio-extracted\*" obs-studio -Force
+            Move-Item obs-studio-temp obs-studio
           }
 
-          Write-Host "OBS extracted to: $pwd\obs-studio"
+          Write-Host "OBS extracted, listing contents:"
+          Get-ChildItem obs-studio -Recurse -Depth 1 | Select-Object FullName
 
       - name: Download OBS SDK Headers
         run: |
           # 下载 OBS 源码获取头文件
           git clone --depth 1 --branch ${{ env.OBS_VERSION }} https://github.com/obsproject/obs-studio.git obs-studio-src
 
-          # 创建 include 目录结构
+          # 创建 include 目录结构（符合 CMakeLists.txt 预期）
           New-Item -ItemType Directory -Path "obs-studio\include\obs" -Force
           New-Item -ItemType Directory -Path "obs-studio\include\util" -Force
           New-Item -ItemType Directory -Path "obs-studio\include\graphics" -Force
@@ -71,10 +67,154 @@ jobs:
           # 复制 obs-frontend-api 头文件
           Copy-Item obs-studio-src\UI\obs-frontend-api\*.h obs-studio\include\obs\ -Force
 
+          Write-Host "OBS SDK headers prepared"
+
+      - name: Create Import Libraries
+        run: |
           # 创建 lib 目录
           New-Item -ItemType Directory -Path "obs-studio\lib" -Force
 
-          Write-Host "OBS SDK headers prepared"
+          # 使用 dumpbin 和 lib 从 DLL 创建导入库
+          $binDir = "obs-studio\bin\64bit"
+          $libDir = "obs-studio\lib"
+
+          # 为 obs.dll 创建 .lib
+          if (Test-Path "$binDir\obs.dll") {
+            Write-Host "Creating obs.lib from obs.dll"
+
+            # 创建 .def 文件
+            $defContent = @"
+LIBRARY obs
+EXPORTS
+    obs_startup
+    obs_shutdown
+    obs_initialized
+    obs_get_version
+    obs_get_version_string
+    obs_module_load_locale
+    obs_module_get_locale_string
+    obs_module_get_locale_text
+    obs_register_source_s
+    obs_register_output_s
+    obs_register_encoder_s
+    obs_source_create
+    obs_source_create_private
+    obs_source_release
+    obs_source_get_name
+    obs_source_get_base_width
+    obs_source_get_base_height
+    obs_source_video_render
+    obs_get_video_info
+    obs_view_create
+    obs_view_destroy
+    obs_view_set_source
+    obs_view_add
+    obs_view_add2
+    obs_view_remove
+    obs_output_create
+    obs_output_release
+    obs_output_set_video_encoder
+    obs_output_set_audio_encoder
+    obs_output_start
+    obs_output_stop
+    obs_output_active
+    obs_video_encoder_create
+    obs_audio_encoder_create
+    obs_encoder_release
+    obs_encoder_set_video
+    obs_encoder_set_audio
+    obs_data_create
+    obs_data_release
+    obs_data_set_string
+    obs_data_set_int
+    obs_data_set_double
+    obs_data_set_bool
+    obs_data_get_string
+    obs_data_get_int
+    obs_data_get_double
+    obs_data_get_bool
+    obs_properties_create
+    obs_properties_add_list
+    obs_properties_add_path
+    obs_properties_add_int
+    obs_properties_add_bool
+    obs_properties_add_button
+    obs_property_list_add_string
+    obs_enum_sources
+    obs_enum_scenes
+    obs_get_source_by_name
+    obs_source_get_id
+    obs_enter_graphics
+    obs_leave_graphics
+    gs_effect_create_from_file
+    gs_effect_destroy
+    gs_effect_get_param_by_name
+    gs_effect_set_texture
+    gs_effect_set_float
+    gs_effect_loop
+    gs_texrender_create
+    gs_texrender_destroy
+    gs_texrender_reset
+    gs_texrender_begin
+    gs_texrender_end
+    gs_texrender_get_texture
+    gs_draw_sprite
+    gs_blend_state_push
+    gs_blend_state_pop
+    gs_enable_blending
+    gs_reset_blend_state
+    gs_set_viewport
+    gs_ortho
+    gs_clear
+    blog
+    bfree
+    bzalloc
+    bstrdup
+    obs_audio_get_default_speaker_output
+    video_output_get_info
+"@
+            $defContent | Out-File -FilePath "$libDir\obs.def" -Encoding ASCII
+
+            # 使用 lib.exe 创建导入库
+            lib /def:"$libDir\obs.def" /out:"$libDir\obs.lib" /machine:x64
+
+            if (Test-Path "$libDir\obs.lib") {
+              Write-Host "obs.lib created successfully"
+            }
+          }
+
+          # 为 obs-frontend-api.dll 创建 .lib
+          if (Test-Path "$binDir\obs-frontend-api.dll") {
+            Write-Host "Creating obs-frontend-api.lib from obs-frontend-api.dll"
+
+            $defContent = @"
+LIBRARY obs-frontend-api
+EXPORTS
+    obs_frontend_get_scene_names
+    obs_frontend_get_scenes
+    obs_frontend_get_current_scene
+    obs_frontend_set_current_scene
+    obs_frontend_add_dock
+    obs_frontend_add_event_callback
+    obs_frontend_remove_event_callback
+    obs_frontend_recording_start
+    obs_frontend_recording_stop
+    obs_frontend_recording_active
+    obs_frontend_streaming_start
+    obs_frontend_streaming_stop
+    obs_frontend_streaming_active
+"@
+            $defContent | Out-File -FilePath "$libDir\obs-frontend-api.def" -Encoding ASCII
+
+            lib /def:"$libDir\obs-frontend-api.def" /out:"$libDir\obs-frontend-api.lib" /machine:x64
+
+            if (Test-Path "$libDir\obs-frontend-api.lib") {
+              Write-Host "obs-frontend-api.lib created successfully"
+            }
+          }
+
+          Write-Host "Library files in $libDir :"
+          Get-ChildItem $libDir
 
       - name: Setup Qt
         uses: jurplel/install-qt-action@v4
@@ -100,19 +240,17 @@ jobs:
           New-Item -ItemType Directory -Path "$installDir\bin\64bit" -Force
           New-Item -ItemType Directory -Path "$installDir\data\locale" -Force
 
-          # 复制 DLL
-          $dllPath = "build\Release\obs-alpha-packer.dll"
-          if (Test-Path $dllPath) {
-            Copy-Item $dllPath "$installDir\bin\64bit\"
-            Write-Host "Copied DLL from: $dllPath"
+          # 查找并复制 DLL
+          Write-Host "Searching for built DLL..."
+          Get-ChildItem -Recurse -Filter "*.dll" build | ForEach-Object { Write-Host "Found: $($_.FullName)" }
+
+          $foundDll = Get-ChildItem -Recurse -Filter "obs-alpha-packer.dll" build | Select-Object -First 1
+          if ($foundDll) {
+            Copy-Item $foundDll.FullName "$installDir\bin\64bit\"
+            Write-Host "Copied DLL from: $($foundDll.FullName)"
           } else {
-            Write-Host "Looking for DLL..."
-            Get-ChildItem -Recurse -Filter "*.dll" build | ForEach-Object { Write-Host $_.FullName }
-            $foundDll = Get-ChildItem -Recurse -Filter "obs-alpha-packer.dll" build | Select-Object -First 1
-            if ($foundDll) {
-              Copy-Item $foundDll.FullName "$installDir\bin\64bit\"
-              Write-Host "Copied DLL from: $($foundDll.FullName)"
-            }
+            Write-Error "DLL not found!"
+            exit 1
           }
 
           # 复制数据文件
@@ -122,13 +260,18 @@ jobs:
           # 创建 ZIP
           Compress-Archive -Path install\obs-alpha-packer -DestinationPath obs-alpha-packer-windows-x64.zip
 
+          Write-Host "Package contents:"
+          Get-ChildItem -Recurse install
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: obs-alpha-packer-windows-x64
           path: obs-alpha-packer-windows-x64.zip
 
+  # macOS 构建 - 仅在创建 release tag 时触发
   build-macos:
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: macos-14
     steps:
       - name: Checkout
@@ -138,8 +281,7 @@ jobs:
         run: rm -rf build
 
       - name: Install Dependencies
-        run: |
-          brew install cmake qt@6
+        run: brew install cmake qt@6
 
       - name: Download OBS SDK
         run: |
