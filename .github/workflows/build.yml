@@ -84,135 +84,78 @@ jobs:
           New-Item -ItemType Directory -Path "obs-studio/lib" -Force | Out-Null
           $libDir = "obs-studio/lib"
 
-          # 查找 obs.dll 的实际位置
+          # 函数：从 DLL 自动生成 .lib
+          function Create-LibFromDll {
+            param($dllPath, $libName, $outputDir)
+
+            Write-Host "Creating $libName.lib from $dllPath"
+
+            # 使用 dumpbin 导出所有符号
+            $exports = dumpbin /exports $dllPath | Out-String
+
+            # 解析导出符号 - 提取函数名
+            $defContent = "LIBRARY $libName`nEXPORTS`n"
+            $lines = $exports -split "`n"
+            $inExports = $false
+
+            foreach ($line in $lines) {
+              # 查找包含导出函数的行（格式：ordinal hint RVA name）
+              if ($line -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)') {
+                $funcName = $matches[1]
+                # 跳过内部符号
+                if ($funcName -notmatch '^_' -and $funcName -notmatch '^\?') {
+                  $defContent += "    $funcName`n"
+                }
+              }
+            }
+
+            $defPath = "$outputDir/$libName.def"
+            $defContent | Out-File -FilePath $defPath -Encoding ASCII
+
+            # 显示生成的 def 文件前几行
+            Write-Host "Generated $defPath (first 20 lines):"
+            Get-Content $defPath -TotalCount 20
+
+            # 统计导出数量
+            $exportCount = (Get-Content $defPath | Where-Object { $_ -match '^\s+\S+$' }).Count
+            Write-Host "Total exports: $exportCount"
+
+            # 生成 .lib
+            lib /def:"$defPath" /out:"$outputDir/$libName.lib" /machine:x64
+
+            if (Test-Path "$outputDir/$libName.lib") {
+              Write-Host "$libName.lib created successfully"
+              return $true
+            } else {
+              Write-Error "Failed to create $libName.lib"
+              return $false
+            }
+          }
+
+          # 查找并处理 obs.dll
           Write-Host "Searching for obs.dll..."
           $obsDll = Get-ChildItem -Recurse -Filter "obs.dll" obs-studio | Select-Object -First 1
 
           if ($obsDll) {
             Write-Host "Found obs.dll at: $($obsDll.FullName)"
-            $binDir = $obsDll.DirectoryName
-
-            Write-Host "Creating obs.lib from obs.dll"
-            $defLines = @(
-              "LIBRARY obs"
-              "EXPORTS"
-              "    obs_startup"
-              "    obs_shutdown"
-              "    obs_initialized"
-              "    obs_get_version"
-              "    obs_get_version_string"
-              "    obs_module_load_locale"
-              "    obs_module_get_locale_string"
-              "    obs_module_get_locale_text"
-              "    obs_register_source_s"
-              "    obs_register_output_s"
-              "    obs_register_encoder_s"
-              "    obs_source_create"
-              "    obs_source_create_private"
-              "    obs_source_release"
-              "    obs_source_get_name"
-              "    obs_source_get_base_width"
-              "    obs_source_get_base_height"
-              "    obs_source_video_render"
-              "    obs_get_video_info"
-              "    obs_view_create"
-              "    obs_view_destroy"
-              "    obs_view_set_source"
-              "    obs_view_add"
-              "    obs_view_add2"
-              "    obs_view_remove"
-              "    obs_output_create"
-              "    obs_output_release"
-              "    obs_output_set_video_encoder"
-              "    obs_output_set_audio_encoder"
-              "    obs_output_start"
-              "    obs_output_stop"
-              "    obs_output_active"
-              "    obs_video_encoder_create"
-              "    obs_audio_encoder_create"
-              "    obs_encoder_release"
-              "    obs_encoder_set_video"
-              "    obs_encoder_set_audio"
-              "    obs_data_create"
-              "    obs_data_release"
-              "    obs_data_set_string"
-              "    obs_data_set_int"
-              "    obs_data_set_double"
-              "    obs_data_set_bool"
-              "    obs_data_get_string"
-              "    obs_data_get_int"
-              "    obs_data_get_double"
-              "    obs_data_get_bool"
-              "    obs_properties_create"
-              "    obs_properties_add_list"
-              "    obs_properties_add_path"
-              "    obs_properties_add_int"
-              "    obs_properties_add_bool"
-              "    obs_properties_add_button"
-              "    obs_property_list_add_string"
-              "    obs_enum_sources"
-              "    obs_enum_scenes"
-              "    obs_get_source_by_name"
-              "    obs_source_get_id"
-              "    obs_enter_graphics"
-              "    obs_leave_graphics"
-              "    gs_effect_create_from_file"
-              "    gs_effect_destroy"
-              "    gs_effect_get_param_by_name"
-              "    gs_effect_set_texture"
-              "    gs_effect_set_float"
-              "    gs_effect_loop"
-              "    gs_texrender_create"
-              "    gs_texrender_destroy"
-              "    gs_texrender_reset"
-              "    gs_texrender_begin"
-              "    gs_texrender_end"
-              "    gs_texrender_get_texture"
-              "    gs_draw_sprite"
-              "    gs_blend_state_push"
-              "    gs_blend_state_pop"
-              "    gs_enable_blending"
-              "    gs_reset_blend_state"
-              "    gs_set_viewport"
-              "    gs_ortho"
-              "    gs_clear"
-              "    blog"
-              "    bfree"
-              "    bzalloc"
-              "    bstrdup"
-            )
-            $defLines -join "`n" | Out-File -FilePath "$libDir/obs.def" -Encoding ASCII
-            lib /def:"$libDir/obs.def" /out:"$libDir/obs.lib" /machine:x64
-            Write-Host "obs.lib created: $(Test-Path "$libDir/obs.lib")"
+            Create-LibFromDll -dllPath $obsDll.FullName -libName "obs" -outputDir $libDir
           } else {
             Write-Error "obs.dll not found!"
             exit 1
           }
 
-          # 查找 obs-frontend-api.dll
+          # 查找并处理 obs-frontend-api.dll
+          Write-Host "`nSearching for obs-frontend-api.dll..."
           $frontendDll = Get-ChildItem -Recurse -Filter "obs-frontend-api.dll" obs-studio | Select-Object -First 1
 
           if ($frontendDll) {
             Write-Host "Found obs-frontend-api.dll at: $($frontendDll.FullName)"
-            Write-Host "Creating obs-frontend-api.lib"
-
-            $defLines = @(
-              "LIBRARY obs-frontend-api"
-              "EXPORTS"
-              "    obs_frontend_get_scene_names"
-              "    obs_frontend_get_scenes"
-              "    obs_frontend_get_current_scene"
-              "    obs_frontend_set_current_scene"
-              "    obs_frontend_add_dock"
-              "    obs_frontend_add_event_callback"
-              "    obs_frontend_remove_event_callback"
-            )
-            $defLines -join "`n" | Out-File -FilePath "$libDir/obs-frontend-api.def" -Encoding ASCII
-            lib /def:"$libDir/obs-frontend-api.def" /out:"$libDir/obs-frontend-api.lib" /machine:x64
-            Write-Host "obs-frontend-api.lib created: $(Test-Path "$libDir/obs-frontend-api.lib")"
+            Create-LibFromDll -dllPath $frontendDll.FullName -libName "obs-frontend-api" -outputDir $libDir
+          } else {
+            Write-Warning "obs-frontend-api.dll not found, dock features may not work"
           }
 
-          Write-Host "Library files in $libDir :"
+          Write-Host "`nLibrary files in $libDir :"
           Get-ChildItem $libDir
 
       - name: Setup Qt
