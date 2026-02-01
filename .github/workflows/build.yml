@@ -254,7 +254,15 @@ jobs:
         run: rm -rf build
 
       - name: Install Dependencies
-        run: brew install cmake qt@6
+        run: brew install cmake
+
+      - name: Setup Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.6.2'
+          host: 'mac'
+          target: 'desktop'
+          arch: 'clang_64'
 
       - name: Download OBS macOS Release
         run: |
@@ -282,7 +290,7 @@ jobs:
       - name: Configure
         run: |
           cmake -B build \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)" \
+            -DCMAKE_PREFIX_PATH="${{ env.Qt6_DIR }}" \
             -DOBS_APP_PATH="${{ github.workspace }}/OBS.app"
 
       - name: Build
