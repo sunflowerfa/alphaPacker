@@ -161,6 +161,13 @@ else()
     )
 
     if(OS_MACOS)
+        # Verify OBS_LIB_DIR exists
+        if(NOT EXISTS "${OBS_LIB_DIR}")
+            message(FATAL_ERROR
+                "OBS Frameworks directory not found at: ${OBS_LIB_DIR}\n"
+                "Please set OBS_APP_PATH to a valid OBS.app location")
+        endif()
+
         # macOS: Link against OBS's bundled Qt frameworks at runtime
         target_link_libraries(${PLUGIN_NAME} PRIVATE
             "-F${OBS_LIB_DIR}"

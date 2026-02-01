@@ -17,6 +17,9 @@
 #include <QThread>
 #include <QApplication>
 
+// Global pointer for signal callback access
+static AlphaPackerDock *g_dock_instance = nullptr;
+
 // External C functions from alpha-packer.c
 extern "C" {
 	extern const char *obs_module_text(const char *text);
@@ -53,6 +56,16 @@ static bool enum_sources_proc(void *data, obs_source_t *source)
 	return true;
 }
 
+// Signal handler callback for source create/destroy
+static void source_signal_callback(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(cd);
+	AlphaPackerDock *dock = static_cast<AlphaPackerDock*>(data);
+	if (dock) {
+		dock->notifySourceChanged();
+	}
+}
+
 AlphaPackerDock::AlphaPackerDock(QWidget *parent)
 	: QWidget(parent)
 	, isRecording(false)
@@ -71,12 +84,39 @@ AlphaPackerDock::AlphaPackerDock(QWidget *parent)
 	stopCheckTimer = new QTimer(this);
 	connect(stopCheckTimer, &QTimer::timeout, this, &AlphaPackerDock::checkStopComplete);
 
+	// Connect internal signal for thread-safe UI update
+	connect(this, &AlphaPackerDock::sourceListNeedsRefresh,
+	        this, &AlphaPackerDock::onSourceListNeedsRefresh,
+	        Qt::QueuedConnection);
+
+	// Register for source create/destroy signals
+	signal_handler_t *handler = obs_get_signal_handler();
+	if (handler) {
+		signal_handler_connect(handler, "source_create", source_signal_callback, this);
+		signal_handler_connect(handler, "source_destroy", source_signal_callback, this);
+		signal_handler_connect(handler, "source_rename", source_signal_callback, this);
+	}
+
+	// Store global instance for cleanup
+	g_dock_instance = this;
+
 	// Refresh source list when sources change
 	refreshSourceList();
 }
 
 AlphaPackerDock::~AlphaPackerDock()
 {
+	// Clear global instance
+	g_dock_instance = nullptr;
+
+	// Unregister signal handlers
+	signal_handler_t *handler = obs_get_signal_handler();
+	if (handler) {
+		signal_handler_disconnect(handler, "source_create", source_signal_callback, this);
+		signal_handler_disconnect(handler, "source_destroy", source_signal_callback, this);
+		signal_handler_disconnect(handler, "source_rename", source_signal_callback, this);
+	}
+
 	saveSettings();
 	if (updateTimer->isActive())
 		updateTimer->stop();
@@ -258,9 +298,30 @@ void AlphaPackerDock::setupUI()
 
 void AlphaPackerDock::refreshSourceList()
 {
+	QString currentSource = sourceCombo->currentData().toString();
+
 	sourceCombo->clear();
 	sourceCombo->addItem(QString::fromUtf8(obs_module_text("AlphaPacker.Source.None")), "");
 	obs_enum_sources(enum_sources_proc, sourceCombo);
+
+	// Restore previous selection if still available
+	if (!currentSource.isEmpty()) {
+		int idx = sourceCombo->findData(currentSource);
+		if (idx >= 0)
+			sourceCombo->setCurrentIndex(idx);
+	}
+}
+
+void AlphaPackerDock::notifySourceChanged()
+{
+	// Emit signal to trigger refresh on main thread
+	emit sourceListNeedsRefresh();
+}
+
+void AlphaPackerDock::onSourceListNeedsRefresh()
+{
+	// This runs on the main thread, safe to update UI
+	refreshSourceList();
 }
 
 void AlphaPackerDock::onSourceChanged(int index)
@@ -440,8 +501,8 @@ void AlphaPackerDock::updateRecordTime()
 
 void AlphaPackerDock::loadSettings()
 {
-	// Load settings from OBS config
-	config_t *config = obs_frontend_get_global_config();
+	// Load settings from OBS user config
+	config_t *config = obs_frontend_get_user_config();
 	if (!config)
 		return;
 
@@ -492,8 +553,8 @@ void AlphaPackerDock::loadSettings()
 
 void AlphaPackerDock::saveSettings()
 {
-	// Save settings to OBS config
-	config_t *config = obs_frontend_get_global_config();
+	// Save settings to OBS user config
+	config_t *config = obs_frontend_get_user_config();
 	if (!config)
 		return;
 

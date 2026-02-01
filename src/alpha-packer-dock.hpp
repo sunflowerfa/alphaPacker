@@ -23,6 +23,12 @@ public:
 	explicit AlphaPackerDock(QWidget *parent = nullptr);
 	~AlphaPackerDock();
 
+	// Source change notification (called from signal handler)
+	void notifySourceChanged();
+
+signals:
+	void sourceListNeedsRefresh();
+
 private slots:
 	void onRecordButtonClicked();
 	void onSourceChanged(int index);
@@ -31,6 +37,7 @@ private slots:
 	void updateRecordTime();
 	void refreshSourceList();
 	void checkStopComplete();
+	void onSourceListNeedsRefresh();
 
 private:
 	void setupUI();

@@ -256,7 +256,26 @@ jobs:
       - name: Install Dependencies
         run: brew install cmake qt@6
 
-      - name: Download OBS SDK
+      - name: Download OBS macOS Release
+        run: |
+          # Download OBS macOS release to get frameworks
+          OBS_DMG_URL="https://github.com/obsproject/obs-studio/releases/download/${{ env.OBS_VERSION }}/OBS-Studio-${{ env.OBS_VERSION }}-macOS-Apple.dmg"
+          echo "Downloading OBS from: $OBS_DMG_URL"
+          curl -L -o obs-studio.dmg "$OBS_DMG_URL"
+
+          # Mount DMG
+          hdiutil attach obs-studio.dmg -mountpoint /Volumes/OBS
+
+          # Copy OBS.app to workspace
+          cp -R "/Volumes/OBS/OBS.app" ./OBS.app
+
+          # Unmount
+          hdiutil detach /Volumes/OBS
+
+          echo "OBS.app copied successfully"
+          ls -la ./OBS.app/Contents/Frameworks/ | head -20
+
+      - name: Download OBS SDK Headers
         run: |
           git clone --depth 1 --branch ${{ env.OBS_VERSION }} https://github.com/obsproject/obs-studio.git ../obs-studio-sdk
 
@@ -264,8 +283,7 @@ jobs:
         run: |
           cmake -B build \
             -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)" \
-            -DOBS_APP_PATH="/Applications/OBS.app" \
-            -DOBS_SDK_PATH="${{ github.workspace }}/../obs-studio-sdk"
+            -DOBS_APP_PATH="${{ github.workspace }}/OBS.app"
 
       - name: Build
         run: cmake --build build --config Release
