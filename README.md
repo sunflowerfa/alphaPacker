@@ -1,19 +1,51 @@
 # OBS Alpha Packer
 
-[![Build](https://github.com/YOUR_USERNAME/obs-alpha-packer/actions/workflows/build.yml/badge.svg)](https://github.com/YOUR_USERNAME/obs-alpha-packer/actions/workflows/build.yml)
+[![Build](https://github.com/sunflowerfa/alphaPacker/actions/workflows/build.yml/badge.svg)](https://github.com/sunflowerfa/alphaPacker/actions/workflows/build.yml)
 
-将透明视频的 Alpha 通道打包到画面下半部分，实现用标准编码器 (H.264/HEVC) 录制透明视频。
+将透明视频的 Alpha 通道打包到画面下半部分，实现用标准编码器 (H.264/HEVC/AV1) 录制透明视频。
 
+**作者**: 葵花fa
 **支持平台**: Windows / macOS
 
-## 下载
+## 功能特性
 
-从 [GitHub Actions](../../actions/workflows/build.yml) 下载最新构建，或从 [Releases](../../releases) 下载正式版本。
+- ✅ 使用标准编码器录制透明视频（无需 ProRes/MOV）
+- ✅ 支持硬件加速编码（NVENC/QSV/AMF/VideoToolbox）
+- ✅ 自动检测分辨率限制并智能处理
+- ✅ 内置 Dock 控制面板，操作便捷
+- ✅ 中英文双语支持
+- ✅ Windows 安装程序，一键安装/卸载
 
-| 平台 | 文件 |
+---
+
+## 下载安装
+
+### Windows（推荐使用安装程序）
+
+从 [Releases](https://github.com/sunflowerfa/alphaPacker/releases) 下载：
+
+| 文件 | 说明 |
 |------|------|
-| Windows x64 | `obs-alpha-packer-windows-x64.zip` |
-| macOS | `obs-alpha-packer-macos.zip` |
+| `OBS-Alpha-Packer-Setup-x.x.x.exe` | **安装程序（推荐）** |
+| `obs-alpha-packer-windows-x64.zip` | 便携版 ZIP |
+
+**安装程序特性**：
+- 自动检测 OBS 安装目录
+- 支持中英文界面
+- 自动创建卸载程序
+
+**卸载方法**：
+- Windows 设置 → 应用 → 已安装的应用 → 搜索 "OBS Alpha Packer" → 卸载
+
+### macOS
+
+从 [Releases](https://github.com/sunflowerfa/alphaPacker/releases) 下载 `obs-alpha-packer-macos.zip`，解压后将 `.plugin` 文件复制到：
+
+```
+~/Library/Application Support/obs-studio/plugins/
+```
+
+---
 
 ## 原理
 
@@ -28,69 +60,66 @@
                              └─────────────────┘
 ```
 
+Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=透明），后期可通过轨道遮罩恢复透明度。
+
 ---
 
 ## 快速开始
 
-### 安装
+### 1. 打开 Dock 面板
 
-**macOS**:
-```bash
-cd obs-alpha-packer
-OBS_APP_PATH="/Applications/OBS.app" ./build.sh install
-```
+菜单栏 → **视图** → **Alpha Packer**
 
-**Windows**:
-```powershell
-cd obs-alpha-packer
-.\build.ps1 -Install
-```
+### 2. 配置录制
 
-### 使用
-
-本插件提供两种功能：
-
-| 功能 | 说明 |
+| 设置 | 说明 |
 |------|------|
-| **Alpha 打包录制源** | 独立源，内置录制（推荐） |
-| **Alpha 通道打包器 (滤镜)** | 传统滤镜，需配合 Source Record |
+| **目标源** | 选择要录制的透明源（如 Spout、浏览器源等） |
+| **输出目录** | 文件保存位置 |
+| **编码器** | 推荐 NVENC HEVC 或 x264 |
+| **码率控制** | 推荐 CQP |
+| **CQP 值** | 15-20（越小质量越高） |
+
+### 3. 开始录制
+
+点击 **开始录制** → 完成后点击 **停止录制**
 
 ---
 
-## 方式一：Alpha 打包录制源（推荐）
+## 分辨率支持
 
-无需第三方插件，一站式解决方案。
+### 自动处理机制
 
-### 步骤
+插件会自动检测并处理分辨率限制：
 
-1. **添加源**：来源 → `+` → **Alpha 打包录制源**
+| 源分辨率 | 打包后 | 处理方式 |
+|----------|--------|----------|
+| 1080p (1920×1080) | 1920×2160 | ✅ 直接录制 |
+| 4K (3840×2160) | 3840×4320 | ✅ 直接录制 |
+| 8K (7680×4320) | 7680×8640 | ⚠️ 自动缩放 |
 
-2. **配置**：
-   | 设置 | 说明 |
-   |------|------|
-   | 目标源 | 选择要录制的透明源 |
-   | 输出目录 | 文件保存位置 |
-   | 编码器 | 推荐 x264 或硬件编码 |
-   | 码率控制 | 推荐 CQP |
-   | CQP 值 | 15-20（越小质量越高） |
+### 8K 源处理
 
-3. **录制**：点击 **开始录制** → 完成后点击 **停止录制**
+当 8K 源打包后高度超过 NVENC 限制 (8192)：
 
-### 预览
+1. **自动回退**：x264 → NVENC HEVC/AV1
+2. **自动缩放**：等比例缩放至 8192 以内（约 5% 分辨率损失）
+3. **画面完整**：无裁切，保留完整内容
 
-添加后预览窗口显示打包画面：
-- 上半部分：原始彩色
-- 下半部分：Alpha 灰度（白=不透明，黑=透明）
+```
+8K 源处理流程：
+7680×4320 → 打包 → 7680×8640 → 自动缩放 → 7280×8192 → NVENC HEVC 录制
+```
 
 ---
 
-## 方式二：Alpha 通道打包器（滤镜）
+## 推荐设置
 
-适合已有 Source Record 插件的用户。
-
-1. 添加 **源克隆** → 选择透明源
-2. 右键源克隆 → 滤镜 → 添加 **Alpha 通道打包器 (滤镜)**
-3. 添加 **Source Record** 滤镜进行录制
+| 用途 | 编码器 | 码率控制 | 参数 | 说明 |
+|------|--------|----------|------|------|
+| **高质量** | NVENC HEVC | CQP | 15-18 | 推荐，硬件加速 |
+| **兼容性** | x264 | CQP | 18-22 | 软件编码，CPU 占用高 |
+| **小文件** | NVENC H.264 | CBR | 10-20 Mbps | 文件体积小 |
 
 ---
 
@@ -98,35 +127,57 @@ cd obs-alpha-packer
 
 在剪辑软件中恢复透明通道：
 
-### Premiere Pro
+> **核心原理**：创建原始尺寸的序列（如 1920×1080），通过调整两层素材的 Y 位置，分别显示上半部分（RGB）和下半部分（Alpha），再用轨道遮罩合成。
 
-```
-V2 (内容层):
-  - Crop: Bottom 50%
-  - Track Matte Key:
-    - Matte: Video 1
-    - Composite Using: Matte Luma
+### Premiere Pro（1920×1080 序列）
 
-V1 (遮罩层):
-  - Crop: Top 50%
-```
+1. **创建序列**：分辨率 1920×1080（原始尺寸，不是 2160）
+2. **放置素材**：将 Alpha Pack 视频拖入时间线，Alt+拖动复制一份
+   ```
+   V2: alpha_pack_video.mp4  ← 内容层
+   V1: alpha_pack_video.mp4  ← 遮罩层
+   ```
+3. **调整 V2 位置**：效果控件 → 运动 → 位置 Y = **1080**（序列高度）
+4. **调整 V1 位置**：效果控件 → 运动 → 位置 Y = **0**
+5. **应用轨道遮罩**：V2 添加「轨道遮罩键」→ 遮罩: V1，合成使用: 遮罩亮度
 
-### 通用步骤
+### After Effects（1920×1080 合成）
 
-1. 视频复制两份，上下叠放
-2. 上层：裁剪下半部分 (Bottom 50%)
-3. 下层：裁剪上半部分 (Top 50%)
-4. 上层应用轨道遮罩，使用下层作为亮度遮罩
+1. **创建合成**：分辨率 1920×1080
+2. **添加素材两次**：
+   ```
+   图层1: alpha_pack_video  ← 内容层
+   图层2: alpha_pack_video  ← 遮罩层
+   ```
+3. **图层1 位置**：`960, 1080`（Y = 合成高度）
+4. **图层2 位置**：`960, 0`
+5. **图层1 轨道遮罩**：选择「亮度遮罩 "图层2"」
+
+### DaVinci Resolve（1920×1080 时间线）
+
+1. **创建时间线**：分辨率 1920×1080
+2. **放置素材两份**
+3. **轨道2 位置 Y**：**-540**（向上偏移半个序列高度）
+4. **轨道1 位置 Y**：**+540**（向下偏移）
+5. **轨道2 合成**：勾选「使用轨道遮罩」
+
+### 位置公式速查
+
+| 软件 | 内容层 (RGB) | 遮罩层 (Alpha) |
+|------|--------------|----------------|
+| Premiere Pro | Y = 序列高度 | Y = 0 |
+| After Effects | Y = 合成高度 | Y = 0 |
+| DaVinci Resolve | Y = -高度/2 | Y = +高度/2 |
 
 ---
 
-## 推荐设置
+## 滤镜模式（可选）
 
-| 用途 | 编码器 | 码率控制 | 参数 |
-|------|--------|----------|------|
-| 高质量 | x264 / HEVC | CQP | 15-18 |
-| 平衡 | H.264 硬件 | CQP | 18-22 |
-| 小文件 | H.264 硬件 | CBR | 10-20 Mbps |
+除了 Dock 面板，还可以使用滤镜模式配合其他录制插件：
+
+1. 添加 **源克隆** → 选择透明源
+2. 右键源克隆 → 滤镜 → 添加 **Alpha 通道打包器**
+3. 使用 **Source Record** 等插件录制
 
 ---
 
@@ -136,54 +187,44 @@ V1 (遮罩层):
 
 - CMake 3.16+
 - OBS Studio (已安装)
+- Qt6 (可选，用于 Dock 面板)
 - **Windows**: Visual Studio 2019/2022
 - **macOS**: Xcode Command Line Tools
 
 ### 构建命令
 
-**macOS**:
-```bash
-./build.sh              # 仅构建
-./build.sh install      # 构建并安装
-
-# 指定 OBS 路径
-OBS_APP_PATH="/path/to/OBS.app" ./build.sh install
-```
-
 **Windows**:
 ```powershell
 .\build.ps1             # 仅构建
 .\build.ps1 -Install    # 构建并安装
-
-# 指定 OBS 路径
-.\build.ps1 -Install -OBSPath "D:\OBS Studio"
 ```
 
-### 手动构建
-
+**macOS**:
 ```bash
-mkdir build && cd build
-
-# Windows
-cmake .. -G "Visual Studio 17 2022" -A x64 -DOBS_DIR="C:\Program Files\obs-studio"
-cmake --build . --config Release
-
-# macOS
-cmake .. -DOBS_APP_PATH=/Applications/OBS.app
-cmake --build . --config Release
+./build.sh              # 仅构建
+./build.sh install      # 构建并安装
 ```
+
+### 构建安装程序 (Windows)
+
+```powershell
+cd installer
+.\build-installer.ps1
+```
+
+需要安装 [Inno Setup 6](https://jrsoftware.org/isdl.php)。
 
 ---
 
 ## 安装路径
 
-### Windows
+### Windows（安装程序）
 
 ```
-%APPDATA%\obs-studio\plugins\obs-alpha-packer\
-├── bin\64bit\
+<OBS安装目录>\
+├── obs-plugins\64bit\
 │   └── obs-alpha-packer.dll
-└── data\
+└── data\obs-plugins\obs-alpha-packer\
     ├── alpha-packer.effect
     └── locale\
         ├── en-US.ini
@@ -195,35 +236,6 @@ cmake --build . --config Release
 ```
 ~/Library/Application Support/obs-studio/plugins/
 └── obs-alpha-packer.plugin/
-    └── Contents/
-        ├── Info.plist
-        ├── MacOS/
-        │   └── obs-alpha-packer
-        └── Resources/
-            ├── alpha-packer.effect
-            └── locale/
-                ├── en-US.ini
-                └── zh-CN.ini
-```
-
----
-
-## 项目结构
-
-```
-obs-alpha-packer/
-├── CMakeLists.txt          # CMake 配置
-├── build.sh                # macOS 构建脚本
-├── build.ps1               # Windows 构建脚本
-├── src/
-│   └── alpha-packer.c      # 插件源码
-├── data/
-│   ├── alpha-packer.effect # GPU 着色器
-│   └── locale/
-│       ├── en-US.ini
-│       └── zh-CN.ini
-└── cmake/macos/
-    └── Info.plist.in
 ```
 
 ---
@@ -231,16 +243,26 @@ obs-alpha-packer/
 ## 常见问题
 
 **Q: 预览黑屏？**
-A: 检查是否选择了目标源，且目标源有内容。
+A: 检查是否选择了目标源，且目标源有内容输出。
 
 **Q: 录制文件在哪？**
 A: 在设置的输出目录，文件名为 `alpha_pack_YYYYMMDD_HHMMSS.mp4`
 
+**Q: 8K 录制失败？**
+A: 8K 源打包后超过编码器限制，插件会自动缩放（约 5% 分辨率损失）。如仍失败，请降低源分辨率。
+
+**Q: 编码器报错？**
+A: 插件会自动检测并回退到兼容的编码器。如果 x264 失败会尝试 NVENC HEVC。
+
+**Q: 如何卸载？**
+A: Windows 设置 → 应用 → 搜索 "OBS Alpha Packer" → 卸载
+
 **Q: 支持哪些透明源？**
-A: 浏览器源、PNG 图像、带 Alpha 的视频、部分游戏捕获、NDI 等。
+A: Spout、NDI、浏览器源、PNG 图像、带 Alpha 的视频、部分游戏捕获等。
 
 ---
 
-## 许可证
+## 致谢
 
-MIT License
+- [OBS Studio](https://obsproject.com/)
+- [Inno Setup](https://jrsoftware.org/isinfo.php)
