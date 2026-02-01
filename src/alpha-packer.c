@@ -720,6 +720,9 @@ static const char *get_windows_hevc_fallback_encoder(void)
 	return NULL;
 }
 
+/* NVENC maximum dimension (RTX 40 series supports 8192x8192) */
+#define NVENC_MAX_DIMENSION 8192
+
 /* Recording functions */
 static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 {
@@ -800,6 +803,37 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			                "Please reduce source resolution or use HEVC/AV1 encoder.",
 			                out_width, out_height);
 			return;
+		}
+	}
+
+	/* Check NVENC dimension limits (max 8192x8192 for RTX 40 series)
+	 * If height exceeds limit, we need to scale down the output */
+	if (strstr(encoder_id, "nvenc") != NULL) {
+		if (out_height > NVENC_MAX_DIMENSION || out_width > NVENC_MAX_DIMENSION) {
+			blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u exceeds NVENC max dimension (%u)",
+			                  out_width, out_height, NVENC_MAX_DIMENSION);
+
+			/* Calculate scale factor to fit within NVENC limits */
+			float scale = 1.0f;
+			if (out_height > NVENC_MAX_DIMENSION) {
+				scale = (float)NVENC_MAX_DIMENSION / (float)out_height;
+			}
+			if (out_width > NVENC_MAX_DIMENSION) {
+				float width_scale = (float)NVENC_MAX_DIMENSION / (float)out_width;
+				if (width_scale < scale)
+					scale = width_scale;
+			}
+
+			/* Apply scale and align to 16 pixels */
+			out_width = ((uint32_t)(out_width * scale)) & ~15;
+			out_height = ((uint32_t)(out_height * scale)) & ~15;
+
+			/* Ensure minimum dimensions */
+			if (out_width < 256) out_width = 256;
+			if (out_height < 256) out_height = 256;
+
+			blog(LOG_INFO, "[alpha_packer] Auto-scaled to %ux%u to fit NVENC limits",
+			               out_width, out_height);
 		}
 	}
 #endif
