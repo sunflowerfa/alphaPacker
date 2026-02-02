@@ -1,11 +1,21 @@
-# OBS Alpha Packer
+# Sunflowerfa - OBS Alpha Packer
 
 [![Build](https://github.com/sunflowerfa/alphaPacker/actions/workflows/build.yml/badge.svg)](https://github.com/sunflowerfa/alphaPacker/actions/workflows/build.yml)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue)](https://github.com/sunflowerfa/alphaPacker/releases)
+[![License](https://img.shields.io/badge/license-GPL--3.0-orange)](LICENSE)
 
-将透明视频的 Alpha 通道打包到画面下半部分，实现用标准编码器 (H.264/HEVC/AV1) 录制透明视频。
+> 🎬 **用 H.264/HEVC 录制透明视频** — 文件小、GPU 加速、完美保留 Alpha 通道
 
-**作者**: 葵花fa
-**支持平台**: Windows / macOS
+将透明源的 RGBA 画面打包为「RGB + Alpha」结构，使用标准编码器录制。后期通过轨道遮罩还原透明通道。
+
+| 对比 | ProRes 4444 | 绿幕方案 | Sunflowerfa Alpha Packer |
+|------|-------------|----------|--------------|
+| 1分钟 4K 文件 | ~15 GB | ~300 MB | **~400 MB** |
+| 硬件加速 | ⚠️ 仅 macOS | ✅ | ✅ |
+| Alpha 质量 | 完美 | 边缘损失 | **完美** |
+| 半透明支持 | ✅ | ❌ | **✅** |
+
+**作者**: 葵花fa | **平台**: Windows / macOS
 
 ## 功能特性
 
@@ -125,49 +135,61 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 
 ## 后期处理
 
-在剪辑软件中恢复透明通道：
+在剪辑软件中恢复透明通道。
 
-> **核心原理**：创建原始尺寸的序列（如 1920×1080），通过调整两层素材的 Y 位置，分别显示上半部分（RGB）和下半部分（Alpha），再用轨道遮罩合成。
+> **文件结构**：假设源是 4K (3840×2160)，打包后文件为 3840×4320（高度翻倍）。上半是 RGB 原色彩，下半是 Alpha 灰度（白=不透明，黑=透明）。
 
-### Premiere Pro（1920×1080 序列）
+### Premiere Pro
 
-1. **创建序列**：分辨率 1920×1080（原始尺寸，不是 2160）
-2. **放置素材**：将 Alpha Pack 视频拖入时间线，Alt+拖动复制一份
+以 4K 工程为例（1080p/2K 按比例缩小即可）：
+
+1. **创建序列**：分辨率 3840×2160（源的原始尺寸，非 4320）
+2. **导入素材两次**：拖入时间线，取消音频链接只保留一份音轨
    ```
-   V2: alpha_pack_video.mp4  ← 内容层
-   V1: alpha_pack_video.mp4  ← 遮罩层
+   V2: alpha_pack.mp4  ← Alpha 灰度层（遮罩）
+   V1: alpha_pack.mp4  ← RGB 原色彩层（内容）
    ```
-3. **调整 V2 位置**：效果控件 → 运动 → 位置 Y = **1080**（序列高度）
-4. **调整 V1 位置**：效果控件 → 运动 → 位置 Y = **0**
-5. **应用轨道遮罩**：V2 添加「轨道遮罩键」→ 遮罩: V1，合成使用: 遮罩亮度
+3. **调整 V2 位置**：效果控件 → 运动 → 位置 = `1920.0, 0.0`
+4. **调整 V1 位置**：效果控件 → 运动 → 位置 = `1920.0, 2160.0`
+5. **应用轨道遮罩**：在 **V1（原色彩层）** 添加「轨道遮罩键」效果
+   - 遮罩：选择 **视频 2**（Alpha 层）
+   - 合成使用：**亮度遮罩**
 
-### After Effects（1920×1080 合成）
+### After Effects
 
-1. **创建合成**：分辨率 1920×1080
+以 4K 合成为例：
+
+1. **创建合成**：分辨率 3840×2160
 2. **添加素材两次**：
    ```
-   图层1: alpha_pack_video  ← 内容层
-   图层2: alpha_pack_video  ← 遮罩层
+   图层1: alpha_pack  ← Alpha 灰度层（遮罩，在上）
+   图层2: alpha_pack  ← RGB 原色彩层（内容，在下）
    ```
-3. **图层1 位置**：`960, 1080`（Y = 合成高度）
-4. **图层2 位置**：`960, 0`
-5. **图层1 轨道遮罩**：选择「亮度遮罩 "图层2"」
+3. **图层1 位置**：`1920, 0`
+4. **图层2 位置**：`1920, 2160`
+5. **开启轨道遮罩列**：右键图层名称 → 列 → 模式
+6. **设置遮罩**：图层2 的轨道遮罩选择 **「亮度遮罩 "图层1"」**
+   - 图层1 会自动隐藏显示，如未隐藏可手动关闭眼睛图标
 
-### DaVinci Resolve（1920×1080 时间线）
+### DaVinci Resolve
 
-1. **创建时间线**：分辨率 1920×1080
+以 4K 时间线为例：
+
+1. **创建时间线**：分辨率 3840×2160
 2. **放置素材两份**
-3. **轨道2 位置 Y**：**-540**（向上偏移半个序列高度）
-4. **轨道1 位置 Y**：**+540**（向下偏移）
-5. **轨道2 合成**：勾选「使用轨道遮罩」
+3. **轨道2（上层）位置 Y**：**-1080**（向上偏移半个序列高度）
+4. **轨道1（下层）位置 Y**：**+1080**（向下偏移）
+5. **轨道1 合成**：勾选「使用轨道遮罩」，遮罩来源选择轨道2
 
-### 位置公式速查
+### 位置参数速查（以 4K 3840×2160 为例）
 
-| 软件 | 内容层 (RGB) | 遮罩层 (Alpha) |
-|------|--------------|----------------|
-| Premiere Pro | Y = 序列高度 | Y = 0 |
-| After Effects | Y = 合成高度 | Y = 0 |
-| DaVinci Resolve | Y = -高度/2 | Y = +高度/2 |
+| 软件 | Alpha 遮罩层位置 | RGB 内容层位置 | 遮罩设置 |
+|------|------------------|----------------|----------|
+| Premiere Pro | (1920, 0) | (1920, 2160) | 内容层添加轨道遮罩键 |
+| After Effects | (1920, 0) | (1920, 2160) | 内容层选亮度遮罩 |
+| DaVinci Resolve | Y = -1080 | Y = +1080 | 内容层使用轨道遮罩 |
+
+> **其他分辨率**：位置参数按比例调整。1080p 源的 X 中心为 960，Y 偏移为 1080。
 
 ---
 
@@ -193,10 +215,10 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 
 ### 构建命令
 
-**Windows**:
+**Windows** (需要管理员权限安装):
 ```powershell
 .\build.ps1             # 仅构建
-.\build.ps1 -Install    # 构建并安装
+.\build.ps1 -Install    # 构建并安装到 C:\ProgramData\obs-studio\plugins\
 ```
 
 **macOS**:
@@ -218,17 +240,20 @@ cd installer
 
 ## 安装路径
 
-### Windows（安装程序）
+### Windows（安装程序 & build.ps1）
+
+安装到 OBS 官方推荐的系统级插件目录：
 
 ```
-<OBS安装目录>\
-├── obs-plugins\64bit\
-│   └── obs-alpha-packer.dll
-└── data\obs-plugins\obs-alpha-packer\
-    ├── alpha-packer.effect
-    └── locale\
-        ├── en-US.ini
-        └── zh-CN.ini
+C:\ProgramData\obs-studio\plugins\
+└── obs-alpha-packer\
+    ├── bin\64bit\
+    │   └── obs-alpha-packer.dll
+    └── data\
+        ├── alpha-packer.effect
+        └── locale\
+            ├── en-US.ini
+            └── zh-CN.ini
 ```
 
 ### macOS
@@ -266,3 +291,20 @@ A: Spout、NDI、浏览器源、PNG 图像、带 Alpha 的视频、部分游戏�
 
 - [OBS Studio](https://obsproject.com/)
 - [Inno Setup](https://jrsoftware.org/isinfo.php)
+
+---
+
+## 许可证
+
+本项目基于 **GNU General Public License v3.0** 开源。
+
+详见 [LICENSE](LICENSE) 文件。
+
+```
+Copyright (C) 2026 葵花fa (sunflowerfa)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+```

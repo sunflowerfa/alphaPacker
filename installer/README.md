@@ -27,26 +27,29 @@ cd installer
 
 ## 安装程序功能
 
-- ✅ 自动检测 OBS Studio 安装位置
+- ✅ 安装到 OBS 官方推荐目录 (`C:\ProgramData\obs-studio\plugins\`)
+- ✅ 自动检测 OBS Studio 是否已安装
 - ✅ 中英文双语支持
-- ✅ 验证 OBS 安装目录有效性
 - ✅ 自动创建卸载程序
 - ✅ 在"添加/删除程序"中显示
 
 ## 安装位置
 
-安装程序会将文件安装到 OBS 目录：
+安装程序将文件安装到 OBS 官方推荐的系统级插件目录：
 
 ```
-<OBS安装目录>\
-├── obs-plugins\64bit\
-│   └── obs-alpha-packer.dll
-└── data\obs-plugins\obs-alpha-packer\
-    ├── alpha-packer.effect
-    └── locale\
-        ├── en-US.ini
-        └── zh-CN.ini
+C:\ProgramData\obs-studio\plugins\
+└── obs-alpha-packer\
+    ├── bin\64bit\
+    │   └── obs-alpha-packer.dll
+    └── data\
+        ├── alpha-packer.effect
+        └── locale\
+            ├── en-US.ini
+            └── zh-CN.ini
 ```
+
+> **注意**: 这是 OBS 官方推荐的插件安装位置，所有用户都可以使用该插件。
 
 ## 自定义图标
 

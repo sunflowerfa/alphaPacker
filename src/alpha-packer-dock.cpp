@@ -1,6 +1,20 @@
 /*
  * OBS Alpha Packer - Dock Control Panel Implementation
- * Author: 葵花fa
+ * Copyright (C) 2026 葵花fa (sunflowerfa)
+ * https://github.com/sunflowerfa/alphaPacker
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "alpha-packer-dock.hpp"
@@ -327,20 +341,30 @@ void AlphaPackerDock::onSourceListNeedsRefresh()
 void AlphaPackerDock::onSourceChanged(int index)
 {
 	Q_UNUSED(index);
-	// Source changed - could add validation here
+	// Save settings when source selection changes
+	saveSettings();
 }
 
 void AlphaPackerDock::onBrowseClicked()
 {
+	// Use last saved path as starting directory
+	QString startDir = outputPathEdit->text();
+	if (startDir.isEmpty()) {
+		// Default to user's home directory if no previous path
+		startDir = QDir::homePath();
+	}
+
 	QString dir = QFileDialog::getExistingDirectory(
 		this,
 		QString::fromUtf8(obs_module_text("AlphaPacker.Dock.OutputPath")),
-		outputPathEdit->text(),
+		startDir,
 		QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks
 	);
 
 	if (!dir.isEmpty()) {
 		outputPathEdit->setText(dir);
+		// Save settings immediately so the path is remembered
+		saveSettings();
 	}
 }
 
@@ -506,6 +530,7 @@ void AlphaPackerDock::loadSettings()
 	if (!config)
 		return;
 
+	const char *sourceName = config_get_string(config, "AlphaPacker", "SourceName");
 	const char *outputPath = config_get_string(config, "AlphaPacker", "OutputPath");
 	const char *encoderId = config_get_string(config, "AlphaPacker", "Encoder");
 	int rateControl = (int)config_get_int(config, "AlphaPacker", "RateControl");
@@ -513,6 +538,13 @@ void AlphaPackerDock::loadSettings()
 	int cqp = (int)config_get_int(config, "AlphaPacker", "CQP");
 	int outputScale = (int)config_get_int(config, "AlphaPacker", "OutputScale");
 	int fpsMode = (int)config_get_int(config, "AlphaPacker", "FpsMode");
+
+	// Restore last selected source
+	if (sourceName && *sourceName) {
+		int idx = sourceCombo->findData(QString::fromUtf8(sourceName));
+		if (idx >= 0)
+			sourceCombo->setCurrentIndex(idx);
+	}
 
 	if (outputPath && *outputPath)
 		outputPathEdit->setText(QString::fromUtf8(outputPath));
@@ -558,6 +590,8 @@ void AlphaPackerDock::saveSettings()
 	if (!config)
 		return;
 
+	config_set_string(config, "AlphaPacker", "SourceName",
+		sourceCombo->currentData().toString().toUtf8().constData());
 	config_set_string(config, "AlphaPacker", "OutputPath",
 		outputPathEdit->text().toUtf8().constData());
 	config_set_string(config, "AlphaPacker", "Encoder",

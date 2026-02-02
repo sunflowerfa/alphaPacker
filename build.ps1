@@ -93,9 +93,22 @@ try {
         Write-Host ""
         Write-Host "=== Installing ===" -ForegroundColor Cyan
 
-        $PluginDir = "$env:APPDATA\obs-studio\plugins\obs-alpha-packer"
+        # Use official recommended path: C:\ProgramData\obs-studio\plugins
+        $PluginDir = "$env:ProgramData\obs-studio\plugins\obs-alpha-packer"
         $BinDir = Join-Path $PluginDir "bin\64bit"
         $DataDir = Join-Path $PluginDir "data"
+
+        # Check for admin privileges (required for ProgramData)
+        $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $isAdmin) {
+            Write-Host ""
+            Write-Warning "Installing to system location requires Administrator privileges."
+            Write-Host "Please run PowerShell as Administrator and try again." -ForegroundColor Yellow
+            Write-Host ""
+            Write-Host "Alternatively, you can manually copy files to:" -ForegroundColor Gray
+            Write-Host "  $PluginDir" -ForegroundColor Gray
+            exit 1
+        }
 
         # Create directories
         New-Item -ItemType Directory -Path $BinDir -Force | Out-Null

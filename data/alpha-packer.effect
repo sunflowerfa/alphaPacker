@@ -1,5 +1,7 @@
 /*
  * OBS Alpha Packer Effect Shader
+ * Author: 葵花fa (sunflowerfa)
+ * https://github.com/sunflowerfa/alphaPacker
  *
  * This shader creates a top-bottom packed frame:
  *   - Top half: Original RGBA content (full image)
