@@ -302,11 +302,11 @@ void AlphaPackerDock::setupUI()
 
 	mainLayout->addStretch();
 
-	// Author info
-	QLabel *authorLabel = new QLabel(QString::fromUtf8("Author: 葵花fa"));
-	authorLabel->setAlignment(Qt::AlignCenter);
-	authorLabel->setStyleSheet("color: #888888; font-size: 11px;");
-	mainLayout->addWidget(authorLabel);
+	// Author and version info
+	QLabel *infoLabel = new QLabel(QString::fromUtf8("v" PLUGIN_VERSION " | Author: 葵花fa"));
+	infoLabel->setAlignment(Qt::AlignCenter);
+	infoLabel->setStyleSheet("color: #888888; font-size: 11px;");
+	mainLayout->addWidget(infoLabel);
 
 	// Initialize visibility based on rate control
 	updateRateControlVisibility();
