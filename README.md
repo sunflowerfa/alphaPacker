@@ -1,55 +1,57 @@
 # Sunflowerfa - OBS Alpha Packer
 
+🇺🇸 **English** | **[🇨🇳 中文](README_zh-CN.md)** | **[🇯🇵 日本語](README_ja-JP.md)**
+
 [![Build](https://github.com/sunflowerfa/alphaPacker/actions/workflows/build.yml/badge.svg)](https://github.com/sunflowerfa/alphaPacker/actions/workflows/build.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue)](https://github.com/sunflowerfa/alphaPacker/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-orange)](LICENSE)
 
-> 🎬 **用 H.264/HEVC 录制透明视频** — 文件小、GPU 加速、完美保留 Alpha 通道
+> Record transparent videos with H.264/HEVC — Small files, GPU acceleration, perfect Alpha channel preservation
 
-将透明源的 RGBA 画面打包为「RGB + Alpha」结构，使用标准编码器录制。后期通过轨道遮罩还原透明通道。
+Packs RGBA frames into "RGB + Alpha" structure for recording with standard encoders. Restore transparency in post-production using track mattes.
 
-| 对比 | ProRes 4444 | 绿幕方案 | Sunflowerfa Alpha Packer |
-|------|-------------|----------|--------------|
-| 1分钟 4K 文件 | ~15 GB | ~300 MB | **~400 MB** |
-| 硬件加速 | ⚠️ 仅 macOS | ✅ | ✅ |
-| Alpha 质量 | 完美 | 边缘损失 | **完美** |
-| 半透明支持 | ✅ | ❌ | **✅** |
+| Comparison | ProRes 4444 | Green Screen | Sunflowerfa Alpha Packer |
+|------------|-------------|--------------|--------------------------|
+| 1 min 4K file | ~15 GB | ~300 MB | **~400 MB** |
+| Hardware Accel | macOS only | Yes | **Yes** |
+| Alpha Quality | Perfect | Edge loss | **Perfect** |
+| Semi-transparency | Yes | No | **Yes** |
 
-**作者**: 葵花fa | **平台**: Windows / macOS
+**Author**: Sunflowerfa | **Platform**: Windows / macOS
 
-## 功能特性
+## Features
 
-- ✅ 使用标准编码器录制透明视频（无需 ProRes/MOV）
-- ✅ 支持硬件加速编码（NVENC/QSV/AMF/VideoToolbox）
-- ✅ 自动检测分辨率限制并智能处理
-- ✅ 内置 Dock 控制面板，操作便捷
-- ✅ 中英文双语支持
-- ✅ Windows 安装程序，一键安装/卸载
+- Record transparent video using standard encoders (no ProRes/MOV required)
+- Hardware-accelerated encoding (NVENC/QSV/AMF/VideoToolbox)
+- Automatic resolution limit detection and smart handling
+- Built-in Dock control panel for easy operation
+- Multi-language support (English, Chinese, Japanese)
+- Windows installer for one-click install/uninstall
 
 ---
 
-## 下载安装
+## Installation
 
-### Windows（推荐使用安装程序）
+### Windows (Installer Recommended)
 
-从 [Releases](https://github.com/sunflowerfa/alphaPacker/releases) 下载：
+Download from [Releases](https://github.com/sunflowerfa/alphaPacker/releases):
 
-| 文件 | 说明 |
-|------|------|
-| `OBS-Alpha-Packer-Setup-x.x.x.exe` | **安装程序（推荐）** |
-| `obs-alpha-packer-windows-x64.zip` | 便携版 ZIP |
+| File | Description |
+|------|-------------|
+| `OBS-Alpha-Packer-Setup-x.x.x.exe` | **Installer (Recommended)** |
+| `obs-alpha-packer-windows-x64.zip` | Portable ZIP |
 
-**安装程序特性**：
-- 自动检测 OBS 安装目录
-- 支持中英文界面
-- 自动创建卸载程序
+**Installer Features**:
+- Auto-detects OBS installation directory
+- Multi-language interface
+- Auto-creates uninstaller
 
-**卸载方法**：
-- Windows 设置 → 应用 → 已安装的应用 → 搜索 "OBS Alpha Packer" → 卸载
+**Uninstall**:
+- Windows Settings → Apps → Search "OBS Alpha Packer" → Uninstall
 
 ### macOS
 
-从 [Releases](https://github.com/sunflowerfa/alphaPacker/releases) 下载 `obs-alpha-packer-macos.zip`，解压后将 `.plugin` 文件复制到：
+Download `obs-alpha-packer-macos.zip` from [Releases](https://github.com/sunflowerfa/alphaPacker/releases), extract and copy the `.plugin` file to:
 
 ```
 ~/Library/Application Support/obs-studio/plugins/
@@ -57,192 +59,200 @@
 
 ---
 
-## 原理
+## How It Works
 
 ```
-原始画面 (1920x1080)          打包后 (1920x2160)
-┌─────────────────┐          ┌─────────────────┐
-│                 │          │   RGB 色彩      │
-│   RGBA 画面     │    →     │   (上半部分)    │
-│                 │          ├─────────────────┤
-└─────────────────┘          │   Alpha 灰度    │
-                             │   (下半部分)    │
-                             └─────────────────┘
+Original (1920x1080)              Packed (1920x2160)
+┌─────────────────┐              ┌─────────────────┐
+│                 │              │   RGB Color     │
+│   RGBA Frame    │      →       │   (Top Half)    │
+│                 │              ├─────────────────┤
+└─────────────────┘              │   Alpha Gray    │
+                                 │   (Bottom Half) │
+                                 └─────────────────┘
 ```
 
-Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=透明），后期可通过轨道遮罩恢复透明度。
+The Alpha channel is stored as a grayscale image in the bottom half (white=opaque, black=transparent). Restore transparency in post-production using track mattes.
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 1. 打开 Dock 面板
+### 1. Open Dock Panel
 
-菜单栏 → **视图** → **Alpha Packer**
+Menu → **View** → **Alpha Packer**
 
-### 2. 配置录制
+### 2. Configure Recording
 
-| 设置 | 说明 |
-|------|------|
-| **目标源** | 选择要录制的透明源（如 Spout、浏览器源等） |
-| **输出目录** | 文件保存位置 |
-| **编码器** | 推荐 NVENC HEVC 或 x264 |
-| **码率控制** | 推荐 CQP |
-| **CQP 值** | 15-20（越小质量越高） |
+| Setting | Description |
+|---------|-------------|
+| **Target Source** | Select the transparent source to record (e.g., Spout, Browser Source) |
+| **Output Directory** | File save location |
+| **Encoder** | Recommended: NVENC HEVC or x264 |
+| **Rate Control** | Recommended: CQP |
+| **CQP Value** | 15-20 (lower = higher quality) |
 
-### 3. 开始录制
+### 3. Start Recording
 
-点击 **开始录制** → 完成后点击 **停止录制**
-
----
-
-## 分辨率支持
-
-### 自动处理机制
-
-插件会自动检测并处理分辨率限制：
-
-| 源分辨率 | 打包后 | 处理方式 |
-|----------|--------|----------|
-| 1080p (1920×1080) | 1920×2160 | ✅ 直接录制 |
-| 4K (3840×2160) | 3840×4320 | ✅ 直接录制 |
-| 8K (7680×4320) | 7680×8640 | ⚠️ 自动缩放 |
-
-### 8K 源处理
-
-当 8K 源打包后高度超过 NVENC 限制 (8192)：
-
-1. **自动回退**：x264 → NVENC HEVC/AV1
-2. **自动缩放**：等比例缩放至 8192 以内（约 5% 分辨率损失）
-3. **画面完整**：无裁切，保留完整内容
-
-```
-8K 源处理流程：
-7680×4320 → 打包 → 7680×8640 → 自动缩放 → 7280×8192 → NVENC HEVC 录制
-```
+Click **Start Recording** → Click **Stop Recording** when done
 
 ---
 
-## 推荐设置
+## Resolution Support
 
-| 用途 | 编码器 | 码率控制 | 参数 | 说明 |
-|------|--------|----------|------|------|
-| **高质量** | NVENC HEVC | CQP | 15-18 | 推荐，硬件加速 |
-| **兼容性** | x264 | CQP | 18-22 | 软件编码，CPU 占用高 |
-| **小文件** | NVENC H.264 | CBR | 10-20 Mbps | 文件体积小 |
+### Automatic Handling
+
+The plugin automatically detects and handles resolution limits:
+
+| Source Resolution | Packed | Handling |
+|-------------------|--------|----------|
+| 1080p (1920×1080) | 1920×2160 | Direct recording |
+| 4K (3840×2160) | 3840×4320 | Direct recording |
+| 8K (7680×4320) | 7680×8640 | Auto-scaling |
+
+### 8K Source Handling
+
+When packed 8K height exceeds NVENC limit (8192):
+
+1. **Auto fallback**: x264 → NVENC HEVC/AV1
+2. **Auto scaling**: Proportionally scale to fit within 8192 (~5% resolution loss)
+3. **Complete frame**: No cropping, preserves full content
 
 ---
 
-## 后期处理
+## Recommended Settings
 
-在剪辑软件中恢复透明通道。
+| Use Case | Encoder | Rate Control | Value | Notes |
+|----------|---------|--------------|-------|-------|
+| **High Quality** | NVENC HEVC | CQP | 15-18 | Recommended, hardware accelerated |
+| **Compatibility** | x264 | CQP | 18-22 | Software encoding, high CPU usage |
+| **Small File** | NVENC H.264 | CBR | 10-20 Mbps | Smaller file size |
 
-> **文件结构**：假设源是 4K (3840×2160)，打包后文件为 3840×4320（高度翻倍）。上半是 RGB 原色彩，下半是 Alpha 灰度（白=不透明，黑=透明）。
+---
+
+## Post-Production
+
+Restore transparency in editing software.
+
+> **File Structure**: For a 4K source (3840×2160), the packed file is 3840×4320 (double height). Top half is RGB color, bottom half is Alpha grayscale (white=opaque, black=transparent).
 
 ### Premiere Pro
 
-以 4K 工程为例（1080p/2K 按比例缩小即可）：
+For 4K project (scale proportionally for 1080p/2K):
 
-1. **创建序列**：分辨率 3840×2160（源的原始尺寸，非 4320）
-2. **导入素材两次**：拖入时间线，取消音频链接只保留一份音轨
+1. **Create Sequence**: Resolution 3840×2160 (original size, not 4320)
+2. **Import footage twice**: Drag to timeline, unlink audio keeping only one track
    ```
-   V2: alpha_pack.mp4  ← Alpha 灰度层（遮罩）
-   V1: alpha_pack.mp4  ← RGB 原色彩层（内容）
+   V2: alpha_pack.mp4  ← Alpha grayscale layer (matte)
+   V1: alpha_pack.mp4  ← RGB color layer (content)
    ```
-3. **调整 V2 位置**：效果控件 → 运动 → 位置 = `1920.0, 0.0`
-4. **调整 V1 位置**：效果控件 → 运动 → 位置 = `1920.0, 2160.0`
-5. **应用轨道遮罩**：在 **V1（原色彩层）** 添加「轨道遮罩键」效果
-   - 遮罩：选择 **视频 2**（Alpha 层）
-   - 合成使用：**亮度遮罩**
+3. **Adjust V2 Position**: Effect Controls → Motion → Position = `1920.0, 0.0`
+4. **Adjust V1 Position**: Effect Controls → Motion → Position = `1920.0, 2160.0`
+5. **Apply Track Matte**: Add "Track Matte Key" effect to **V1 (content layer)**
+   - Matte: Select **Video 2** (Alpha layer)
+   - Composite Using: **Matte Luma**
 
 ### After Effects
 
-以 4K 合成为例：
+For 4K composition:
 
-1. **创建合成**：分辨率 3840×2160
-2. **添加素材两次**：
+1. **Create Composition**: Resolution 3840×2160
+2. **Add footage twice**:
    ```
-   图层1: alpha_pack  ← Alpha 灰度层（遮罩，在上）
-   图层2: alpha_pack  ← RGB 原色彩层（内容，在下）
+   Layer 1: alpha_pack  ← Alpha grayscale layer (matte, on top)
+   Layer 2: alpha_pack  ← RGB color layer (content, below)
    ```
-3. **图层1 位置**：`1920, 0`
-4. **图层2 位置**：`1920, 2160`
-5. **开启轨道遮罩列**：右键图层名称 → 列 → 模式
-6. **设置遮罩**：图层2 的轨道遮罩选择 **「亮度遮罩 "图层1"」**
-   - 图层1 会自动隐藏显示，如未隐藏可手动关闭眼睛图标
+3. **Layer 1 Position**: `1920, 0`
+4. **Layer 2 Position**: `1920, 2160`
+5. **Enable Track Matte column**: Right-click layer name → Columns → Modes
+6. **Set Matte**: Layer 2's track matte select **"Luma Matte 'Layer 1'"**
+
+#### Fix Black Edges: Pre-compose Method (Recommended)
+
+> **Important**: AE and PR have different default Alpha handling modes. Without this step, semi-transparent edges will have black fringing.
+
+After completing the track matte setup:
+
+1. **Pre-compose**: Select both layers, right-click → **"Pre-compose"**
+   - Check **"Move all attributes into the new composition"**
+   - Name it something like "Transparent Character"
+2. **Apply Effect**: Select the pre-comp layer, search and add **"Remove Color Matting"** effect
+   - Location: Effect → Channel → Remove Color Matting
+   - This effect uses the Alpha channel to reverse-calculate and remove the premultiplied black background
+3. **Done**: Black edges disappear immediately
 
 ### DaVinci Resolve
 
-以 4K 时间线为例：
+For 4K timeline:
 
-1. **创建时间线**：分辨率 3840×2160
-2. **放置素材两份**
-3. **轨道2（上层）位置 Y**：**-1080**（向上偏移半个序列高度）
-4. **轨道1（下层）位置 Y**：**+1080**（向下偏移）
-5. **轨道1 合成**：勾选「使用轨道遮罩」，遮罩来源选择轨道2
+1. **Create Timeline**: Resolution 3840×2160
+2. **Place footage twice**
+3. **Track 2 (top) Position Y**: **-1080** (offset up by half sequence height)
+4. **Track 1 (bottom) Position Y**: **+1080** (offset down)
+5. **Track 1 Composite**: Enable "Use Track Matte", select Track 2 as source
 
-### 位置参数速查（以 4K 3840×2160 为例）
+### Position Reference (4K 3840×2160)
 
-| 软件 | Alpha 遮罩层位置 | RGB 内容层位置 | 遮罩设置 |
-|------|------------------|----------------|----------|
-| Premiere Pro | (1920, 0) | (1920, 2160) | 内容层添加轨道遮罩键 |
-| After Effects | (1920, 0) | (1920, 2160) | 内容层选亮度遮罩 |
-| DaVinci Resolve | Y = -1080 | Y = +1080 | 内容层使用轨道遮罩 |
+| Software | Alpha Matte Layer Position | RGB Content Layer Position | Matte Setting |
+|----------|---------------------------|---------------------------|---------------|
+| Premiere Pro | (1920, 0) | (1920, 2160) | Content layer add Track Matte Key |
+| After Effects | (1920, 0) | (1920, 2160) | Content layer select Luma Matte |
+| DaVinci Resolve | Y = -1080 | Y = +1080 | Content layer use Track Matte |
 
-> **其他分辨率**：位置参数按比例调整。1080p 源的 X 中心为 960，Y 偏移为 1080。
-
----
-
-## 滤镜模式（可选）
-
-除了 Dock 面板，还可以使用滤镜模式配合其他录制插件：
-
-1. 添加 **源克隆** → 选择透明源
-2. 右键源克隆 → 滤镜 → 添加 **Alpha 通道打包器**
-3. 使用 **Source Record** 等插件录制
+> **Other resolutions**: Scale position values proportionally. For 1080p source, X center is 960, Y offset is 1080.
 
 ---
 
-## 构建
+## Filter Mode (Optional)
 
-### 依赖
+Besides the Dock panel, you can use filter mode with other recording plugins:
+
+1. Add **Source Clone** → Select transparent source
+2. Right-click Source Clone → Filters → Add **Alpha Channel Packer**
+3. Use **Source Record** or similar plugins to record
+
+---
+
+## Building
+
+### Dependencies
 
 - CMake 3.16+
-- OBS Studio (已安装)
-- Qt6 (可选，用于 Dock 面板)
+- OBS Studio (installed)
+- Qt6 (optional, for Dock panel)
 - **Windows**: Visual Studio 2019/2022
 - **macOS**: Xcode Command Line Tools
 
-### 构建命令
+### Build Commands
 
-**Windows** (需要管理员权限安装):
+**Windows** (requires admin for install):
 ```powershell
-.\build.ps1             # 仅构建
-.\build.ps1 -Install    # 构建并安装到 C:\ProgramData\obs-studio\plugins\
+.\build.ps1             # Build only
+.\build.ps1 -Install    # Build and install to C:\ProgramData\obs-studio\plugins\
 ```
 
 **macOS**:
 ```bash
-./build.sh              # 仅构建
-./build.sh install      # 构建并安装
+./build.sh              # Build only
+./build.sh install      # Build and install
 ```
 
-### 构建安装程序 (Windows)
+### Build Installer (Windows)
 
 ```powershell
 cd installer
 .\build-installer.ps1
 ```
 
-需要安装 [Inno Setup 6](https://jrsoftware.org/isdl.php)。
+Requires [Inno Setup 6](https://jrsoftware.org/isdl.php).
 
 ---
 
-## 安装路径
+## Installation Paths
 
-### Windows（安装程序 & build.ps1）
+### Windows (Installer & build.ps1)
 
-安装到 OBS 官方推荐的系统级插件目录：
+Installed to OBS recommended system-level plugin directory:
 
 ```
 C:\ProgramData\obs-studio\plugins\
@@ -253,6 +263,7 @@ C:\ProgramData\obs-studio\plugins\
         ├── alpha-packer.effect
         └── locale\
             ├── en-US.ini
+            ├── ja-JP.ini
             └── zh-CN.ini
 ```
 
@@ -265,43 +276,77 @@ C:\ProgramData\obs-studio\plugins\
 
 ---
 
-## 常见问题
+## FAQ
 
-**Q: 预览黑屏？**
-A: 检查是否选择了目标源，且目标源有内容输出。
+**Q: Preview is black?**
+A: Check if target source is selected and has content output.
 
-**Q: 录制文件在哪？**
-A: 在设置的输出目录，文件名为 `alpha_pack_YYYYMMDD_HHMMSS.mp4`
+**Q: Where are recording files?**
+A: In the output directory, filename: `alpha_pack_YYYYMMDD_HHMMSS.mp4`
 
-**Q: 8K 录制失败？**
-A: 8K 源打包后超过编码器限制，插件会自动缩放（约 5% 分辨率损失）。如仍失败，请降低源分辨率。
+**Q: 8K recording fails?**
+A: 8K packed exceeds encoder limits; plugin auto-scales (~5% resolution loss). If still failing, reduce source resolution.
 
-**Q: 编码器报错？**
-A: 插件会自动检测并回退到兼容的编码器。如果 x264 失败会尝试 NVENC HEVC。
+**Q: Encoder error?**
+A: Plugin auto-detects and falls back to compatible encoder. If x264 fails, tries NVENC HEVC.
 
-**Q: 如何卸载？**
-A: Windows 设置 → 应用 → 搜索 "OBS Alpha Packer" → 卸载
+**Q: How to uninstall?**
+A: Windows Settings → Apps → Search "OBS Alpha Packer" → Uninstall
 
-**Q: 支持哪些透明源？**
-A: Spout、NDI、浏览器源、PNG 图像、带 Alpha 的视频、部分游戏捕获等。
+**Q: What transparent sources are supported?**
+A: Spout, NDI, Browser Source, PNG images, Alpha videos, some game captures, etc.
 
 ---
 
-## 致谢
+## Contributing
+
+Contributions are welcome!
+
+### Reporting Issues
+
+- Submit bug reports or feature requests on [Issues](https://github.com/sunflowerfa/alphaPacker/issues)
+- Include OBS version, OS, plugin version
+- Attach OBS logs if errors occur (Help → Log Files → View Current Log)
+
+### Submitting Code
+
+1. **Fork** this repository
+2. Create feature branch: `git checkout -b feature/your-feature`
+3. Commit changes: `git commit -m "Add: feature description"`
+4. Push branch: `git push origin feature/your-feature`
+5. Create **Pull Request**
+
+### Code Style
+
+- C/C++ uses **Tab indentation**, follows OBS-style `snake_case` naming
+- Commit messages use imperative mood: `Fix dock init crash`, `Add HEVC encoder support`
+- PRs should include: change description, test method, screenshots (if UI changes)
+
+### Localization
+
+Help add language support:
+
+1. Copy `data/locale/en-US.ini` to new language file (e.g., `ja-JP.ini`)
+2. Translate all strings
+3. Submit PR
+
+---
+
+## Acknowledgments
 
 - [OBS Studio](https://obsproject.com/)
 - [Inno Setup](https://jrsoftware.org/isinfo.php)
 
 ---
 
-## 许可证
+## License
 
-本项目基于 **GNU General Public License v3.0** 开源。
+This project is licensed under **GNU General Public License v3.0**.
 
-详见 [LICENSE](LICENSE) 文件。
+See [LICENSE](LICENSE) file for details.
 
 ```
-Copyright (C) 2026 葵花fa (sunflowerfa)
+Copyright (C) 2026 Sunflowerfa
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by

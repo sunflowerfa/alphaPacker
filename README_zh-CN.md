@@ -1,0 +1,360 @@
+# Sunflowerfa - OBS Alpha Packer
+
+**[🇺🇸 English](README.md)** | 🇨🇳 **中文** | **[🇯🇵 日本語](README_ja-JP.md)**
+
+[![Build](https://github.com/sunflowerfa/alphaPacker/actions/workflows/build.yml/badge.svg)](https://github.com/sunflowerfa/alphaPacker/actions/workflows/build.yml)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue)](https://github.com/sunflowerfa/alphaPacker/releases)
+[![License](https://img.shields.io/badge/license-GPL--3.0-orange)](LICENSE)
+
+> 🎬 **用 H.264/HEVC 录制透明视频** — 文件小、GPU 加速、完美保留 Alpha 通道
+
+将透明源的 RGBA 画面打包为「RGB + Alpha」结构，使用标准编码器录制。后期通过轨道遮罩还原透明通道。
+
+| 对比 | ProRes 4444 | 绿幕方案 | Sunflowerfa Alpha Packer |
+|------|-------------|----------|--------------|
+| 1分钟 4K 文件 | ~15 GB | ~300 MB | **~400 MB** |
+| 硬件加速 | ⚠️ 仅 macOS | ✅ | ✅ |
+| Alpha 质量 | 完美 | 边缘损失 | **完美** |
+| 半透明支持 | ✅ | ❌ | **✅** |
+
+**作者**: 葵花fa | **平台**: Windows / macOS
+
+## 功能特性
+
+- ✅ 使用标准编码器录制透明视频（无需 ProRes/MOV）
+- ✅ 支持硬件加速编码（NVENC/QSV/AMF/VideoToolbox）
+- ✅ 自动检测分辨率限制并智能处理
+- ✅ 内置 Dock 控制面板，操作便捷
+- ✅ 中英文双语支持
+- ✅ Windows 安装程序，一键安装/卸载
+
+---
+
+## 下载安装
+
+### Windows（推荐使用安装程序）
+
+从 [Releases](https://github.com/sunflowerfa/alphaPacker/releases) 下载：
+
+| 文件 | 说明 |
+|------|------|
+| `OBS-Alpha-Packer-Setup-x.x.x.exe` | **安装程序（推荐）** |
+| `obs-alpha-packer-windows-x64.zip` | 便携版 ZIP |
+
+**安装程序特性**：
+- 自动检测 OBS 安装目录
+- 支持中英文界面
+- 自动创建卸载程序
+
+**卸载方法**：
+- Windows 设置 → 应用 → 已安装的应用 → 搜索 "OBS Alpha Packer" → 卸载
+
+### macOS
+
+从 [Releases](https://github.com/sunflowerfa/alphaPacker/releases) 下载 `obs-alpha-packer-macos.zip`，解压后将 `.plugin` 文件复制到：
+
+```
+~/Library/Application Support/obs-studio/plugins/
+```
+
+---
+
+## 原理
+
+```
+原始画面 (1920x1080)          打包后 (1920x2160)
+┌─────────────────┐          ┌─────────────────┐
+│                 │          │   RGB 色彩      │
+│   RGBA 画面     │    →     │   (上半部分)    │
+│                 │          ├─────────────────┤
+└─────────────────┘          │   Alpha 灰度    │
+                             │   (下半部分)    │
+                             └─────────────────┘
+```
+
+Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=透明），后期可通过轨道遮罩恢复透明度。
+
+---
+
+## 快速开始
+
+### 1. 打开 Dock 面板
+
+菜单栏 → **视图** → **Alpha Packer**
+
+### 2. 配置录制
+
+| 设置 | 说明 |
+|------|------|
+| **目标源** | 选择要录制的透明源（如 Spout、浏览器源等） |
+| **输出目录** | 文件保存位置 |
+| **编码器** | 推荐 NVENC HEVC 或 x264 |
+| **码率控制** | 推荐 CQP |
+| **CQP 值** | 15-20（越小质量越高） |
+
+### 3. 开始录制
+
+点击 **开始录制** → 完成后点击 **停止录制**
+
+---
+
+## 分辨率支持
+
+### 自动处理机制
+
+插件会自动检测并处理分辨率限制：
+
+| 源分辨率 | 打包后 | 处理方式 |
+|----------|--------|----------|
+| 1080p (1920×1080) | 1920×2160 | ✅ 直接录制 |
+| 4K (3840×2160) | 3840×4320 | ✅ 直接录制 |
+| 8K (7680×4320) | 7680×8640 | ⚠️ 自动缩放 |
+
+### 8K 源处理
+
+当 8K 源打包后高度超过 NVENC 限制 (8192)：
+
+1. **自动回退**：x264 → NVENC HEVC/AV1
+2. **自动缩放**：等比例缩放至 8192 以内（约 5% 分辨率损失）
+3. **画面完整**：无裁切，保留完整内容
+
+```
+8K 源处理流程：
+7680×4320 → 打包 → 7680×8640 → 自动缩放 → 7280×8192 → NVENC HEVC 录制
+```
+
+---
+
+## 推荐设置
+
+| 用途 | 编码器 | 码率控制 | 参数 | 说明 |
+|------|--------|----------|------|------|
+| **高质量** | NVENC HEVC | CQP | 15-18 | 推荐，硬件加速 |
+| **兼容性** | x264 | CQP | 18-22 | 软件编码，CPU 占用高 |
+| **小文件** | NVENC H.264 | CBR | 10-20 Mbps | 文件体积小 |
+
+---
+
+## 后期处理
+
+在剪辑软件中恢复透明通道。
+
+> **文件结构**：假设源是 4K (3840×2160)，打包后文件为 3840×4320（高度翻倍）。上半是 RGB 原色彩，下半是 Alpha 灰度（白=不透明，黑=透明）。
+
+### Premiere Pro
+
+以 4K 工程为例（1080p/2K 按比例缩小即可）：
+
+1. **创建序列**：分辨率 3840×2160（源的原始尺寸，非 4320）
+2. **导入素材两次**：拖入时间线，取消音频链接只保留一份音轨
+   ```
+   V2: alpha_pack.mp4  ← Alpha 灰度层（遮罩）
+   V1: alpha_pack.mp4  ← RGB 原色彩层（内容）
+   ```
+3. **调整 V2 位置**：效果控件 → 运动 → 位置 = `1920.0, 0.0`
+4. **调整 V1 位置**：效果控件 → 运动 → 位置 = `1920.0, 2160.0`
+5. **应用轨道遮罩**：在 **V1（原色彩层）** 添加「轨道遮罩键」效果
+   - 遮罩：选择 **视频 2**（Alpha 层）
+   - 合成使用：**亮度遮罩**
+
+### After Effects
+
+以 4K 合成为例：
+
+1. **创建合成**：分辨率 3840×2160
+2. **添加素材两次**：
+   ```
+   图层1: alpha_pack  ← Alpha 灰度层（遮罩，在上）
+   图层2: alpha_pack  ← RGB 原色彩层（内容，在下）
+   ```
+3. **图层1 位置**：`1920, 0`
+4. **图层2 位置**：`1920, 2160`
+5. **开启轨道遮罩列**：右键图层名称 → 列 → 模式
+6. **设置遮罩**：图层2 的轨道遮罩选择 **「亮度遮罩 "图层1"」**
+   - 图层1 会自动隐藏显示，如未隐藏可手动关闭眼睛图标
+
+#### 修复黑边：预合成法（推荐）
+
+> ⚠️ **重要**：AE 和 PR 的默认 Alpha 处理模式不同。如果不执行此步骤，半透明边缘会出现黑边。
+
+在完成上述轨道遮罩设置后，执行以下步骤修复黑边：
+
+1. **预合成**：选中两层视频（RGB 层和作为遮罩的 Alpha 层），右键选择 **"预合成 (Pre-compose)"**
+   - 勾选 **"将所有属性移动到新合成"**
+   - 命名如 "透明角色"
+2. **应用效果**：选中预合成层，在效果面板搜索并添加 **"移除颜色遮罩 (Remove Color Matting)"** 效果
+   - 位置：效果 → 通道 (Channel) → 移除颜色遮罩
+   - 原理：该效果利用当前 Alpha 通道，反算并去除预乘的黑色背景，恢复正确的半透明色彩
+3. **完成**：黑边立即消失
+
+### DaVinci Resolve
+
+以 4K 时间线为例：
+
+1. **创建时间线**：分辨率 3840×2160
+2. **放置素材两份**
+3. **轨道2（上层）位置 Y**：**-1080**（向上偏移半个序列高度）
+4. **轨道1（下层）位置 Y**：**+1080**（向下偏移）
+5. **轨道1 合成**：勾选「使用轨道遮罩」，遮罩来源选择轨道2
+
+### 位置参数速查（以 4K 3840×2160 为例）
+
+| 软件 | Alpha 遮罩层位置 | RGB 内容层位置 | 遮罩设置 |
+|------|------------------|----------------|----------|
+| Premiere Pro | (1920, 0) | (1920, 2160) | 内容层添加轨道遮罩键 |
+| After Effects | (1920, 0) | (1920, 2160) | 内容层选亮度遮罩 |
+| DaVinci Resolve | Y = -1080 | Y = +1080 | 内容层使用轨道遮罩 |
+
+> **其他分辨率**：位置参数按比例调整。1080p 源的 X 中心为 960，Y 偏移为 1080。
+
+---
+
+## 滤镜模式（可选）
+
+除了 Dock 面板，还可以使用滤镜模式配合其他录制插件：
+
+1. 添加 **源克隆** → 选择透明源
+2. 右键源克隆 → 滤镜 → 添加 **Alpha 通道打包器**
+3. 使用 **Source Record** 等插件录制
+
+---
+
+## 构建
+
+### 依赖
+
+- CMake 3.16+
+- OBS Studio (已安装)
+- Qt6 (可选，用于 Dock 面板)
+- **Windows**: Visual Studio 2019/2022
+- **macOS**: Xcode Command Line Tools
+
+### 构建命令
+
+**Windows** (需要管理员权限安装):
+```powershell
+.\build.ps1             # 仅构建
+.\build.ps1 -Install    # 构建并安装到 C:\ProgramData\obs-studio\plugins\
+```
+
+**macOS**:
+```bash
+./build.sh              # 仅构建
+./build.sh install      # 构建并安装
+```
+
+### 构建安装程序 (Windows)
+
+```powershell
+cd installer
+.\build-installer.ps1
+```
+
+需要安装 [Inno Setup 6](https://jrsoftware.org/isdl.php)。
+
+---
+
+## 安装路径
+
+### Windows（安装程序 & build.ps1）
+
+安装到 OBS 官方推荐的系统级插件目录：
+
+```
+C:\ProgramData\obs-studio\plugins\
+└── obs-alpha-packer\
+    ├── bin\64bit\
+    │   └── obs-alpha-packer.dll
+    └── data\
+        ├── alpha-packer.effect
+        └── locale\
+            ├── en-US.ini
+            └── zh-CN.ini
+```
+
+### macOS
+
+```
+~/Library/Application Support/obs-studio/plugins/
+└── obs-alpha-packer.plugin/
+```
+
+---
+
+## 常见问题
+
+**Q: 预览黑屏？**
+A: 检查是否选择了目标源，且目标源有内容输出。
+
+**Q: 录制文件在哪？**
+A: 在设置的输出目录，文件名为 `alpha_pack_YYYYMMDD_HHMMSS.mp4`
+
+**Q: 8K 录制失败？**
+A: 8K 源打包后超过编码器限制，插件会自动缩放（约 5% 分辨率损失）。如仍失败，请降低源分辨率。
+
+**Q: 编码器报错？**
+A: 插件会自动检测并回退到兼容的编码器。如果 x264 失败会尝试 NVENC HEVC。
+
+**Q: 如何卸载？**
+A: Windows 设置 → 应用 → 搜索 "OBS Alpha Packer" → 卸载
+
+**Q: 支持哪些透明源？**
+A: Spout、NDI、浏览器源、PNG 图像、带 Alpha 的视频、部分游戏捕获等。
+
+---
+
+## 贡献指南
+
+欢迎参与项目开发！
+
+### 报告问题
+
+- 在 [Issues](https://github.com/sunflowerfa/alphaPacker/issues) 提交 Bug 报告或功能建议
+- 请附上 OBS 版本、操作系统、插件版本等信息
+- 如有报错，请附上 OBS 日志（帮助 → 日志文件 → 查看当前日志）
+
+### 提交代码
+
+1. **Fork** 本仓库
+2. 创建功能分支：`git checkout -b feature/your-feature`
+3. 提交更改：`git commit -m "Add: 功能描述"`
+4. 推送分支：`git push origin feature/your-feature`
+5. 创建 **Pull Request**
+
+### 代码规范
+
+- C/C++ 代码使用 **Tab 缩进**，遵循 OBS 风格的 `snake_case` 命名
+- 提交信息使用祈使句，如 `Fix dock init crash`、`Add HEVC encoder support`
+- PR 需包含：更改说明、测试方式、截图（如涉及 UI）
+
+### 本地化
+
+欢迎添加其他语言支持：
+
+1. 复制 `data/locale/en-US.ini` 为新语言文件（如 `ja-JP.ini`）
+2. 翻译所有字符串
+3. 提交 PR
+
+---
+
+## 致谢
+
+- [OBS Studio](https://obsproject.com/)
+- [Inno Setup](https://jrsoftware.org/isinfo.php)
+
+---
+
+## 许可证
+
+本项目基于 **GNU General Public License v3.0** 开源。
+
+详见 [LICENSE](LICENSE) 文件。
+
+```
+Copyright (C) 2026 葵花fa (sunflowerfa)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+```

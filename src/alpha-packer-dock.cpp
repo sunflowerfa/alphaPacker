@@ -27,6 +27,8 @@
 #include <QHBoxLayout>
 #include <QGroupBox>
 #include <QFileDialog>
+#include <QMessageBox>
+#include <QDir>
 #include <QStyle>
 #include <QThread>
 #include <QApplication>
@@ -421,13 +423,28 @@ void AlphaPackerDock::onRecordButtonClicked()
 		int bitrate = bitrateSpinBox->value();
 		int cqp = cqpSpinBox->value();
 
+		// Validate source selection
 		if (sourceName.isEmpty()) {
-			// No source selected
+			QMessageBox::warning(this,
+				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error")),
+				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error.NoSource")));
 			return;
 		}
 
+		// Validate output path
 		if (outputPath.isEmpty()) {
-			// No output path
+			QMessageBox::warning(this,
+				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error")),
+				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error.NoOutputPath")));
+			return;
+		}
+
+		// Validate output directory exists
+		QDir outputDir(outputPath);
+		if (!outputDir.exists()) {
+			QMessageBox::warning(this,
+				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error")),
+				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error.InvalidOutputPath")));
 			return;
 		}
 
@@ -445,6 +462,10 @@ void AlphaPackerDock::onRecordButtonClicked()
 		// Check if recording started successfully
 		if (alpha_packer_is_recording()) {
 			setRecordingState(true);
+		} else {
+			QMessageBox::warning(this,
+				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error")),
+				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error.RecordFailed")));
 		}
 	}
 }

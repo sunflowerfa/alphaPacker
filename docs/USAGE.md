@@ -1,84 +1,86 @@
-# OBS Alpha Packer 使用指南
+# OBS Alpha Packer User Guide
 
-## 目录
+🇺🇸 **English** | **[🇨🇳 中文](USAGE_zh-CN.md)** | **[🇯🇵 日本語](USAGE_ja-JP.md)**
 
-- [简介](#简介)
-- [工作原理](#工作原理)
-- [安装](#安装)
-- [OBS 录制设置](#obs-录制设置)
-- [后期处理](#后期处理)
+## Table of Contents
+
+- [Introduction](#introduction)
+- [How It Works](#how-it-works)
+- [Installation](#installation)
+- [OBS Recording Settings](#obs-recording-settings)
+- [Post-Production](#post-production)
   - [Adobe Premiere Pro](#adobe-premiere-pro)
   - [DaVinci Resolve](#davinci-resolve)
   - [Adobe After Effects](#adobe-after-effects)
   - [Final Cut Pro](#final-cut-pro)
-- [推荐设置](#推荐设置)
-- [常见问题](#常见问题)
-- [技术规格](#技术规格)
+- [Recommended Settings](#recommended-settings)
+- [FAQ](#faq)
+- [Technical Specifications](#technical-specifications)
 
 ---
 
-## 简介
+## Introduction
 
-**OBS Alpha Packer** 是一款 OBS Studio 插件，用于录制带透明通道的视频内容（如 VTuber 形象、绿幕抠像素材等）。
+**OBS Alpha Packer** is an OBS Studio plugin for recording video content with transparency (such as VTuber avatars, green screen keyed footage, etc.).
 
-### 为什么需要这个插件？
+### Why This Plugin?
 
-标准视频编码器（H.264、HEVC）不支持 Alpha 通道。传统方案需要使用 ProRes 4444 或 VP9 等编码器，但这些方案存在以下问题：
+Standard video encoders (H.264, HEVC) don't support Alpha channels. Traditional solutions require ProRes 4444 or VP9 encoders, but these have issues:
 
-| 编码器 | 问题 |
-|--------|------|
-| ProRes 4444 | 文件体积巨大，Windows 兼容性差 |
-| VP9 | 编码速度慢，硬件加速支持有限 |
-| PNG 序列 | 文件数量多，管理困难 |
+| Encoder | Problem |
+|---------|---------|
+| ProRes 4444 | Huge file size, poor Windows compatibility |
+| VP9 | Slow encoding, limited hardware acceleration |
+| PNG Sequence | Too many files, difficult to manage |
 
-**Alpha Packer 的解决方案**：将 Alpha 通道打包到画面下半部分，使用标准 H.264/HEVC 编码，后期通过轨道遮罩恢复透明度。
+**Alpha Packer's Solution**: Pack the Alpha channel into the bottom half of the frame, encode with standard H.264/HEVC, restore transparency in post using track mattes.
 
 ---
 
-## 工作原理
+## How It Works
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        录制阶段 (OBS)                            │
+│                     Recording Phase (OBS)                        │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│   原始透明源 (1920×1080)         打包后输出 (1920×2160)          │
-│   ┌─────────────────┐           ┌─────────────────┐            │
-│   │    ┌─────┐      │           │   RGB 彩色画面   │ ← 上半部分  │
-│   │    │VTuber│     │    →      │   (完整原图)     │            │
-│   │    │ 形象 │     │           ├─────────────────┤            │
-│   │    └─────┘      │           │   Alpha 灰度图   │ ← 下半部分  │
-│   │   (透明背景)     │           │ (白=不透明,黑=透明)│            │
-│   └─────────────────┘           └─────────────────┘            │
+│   Original Source (1920×1080)      Packed Output (1920×2160)    │
+│   ┌─────────────────┐             ┌─────────────────┐           │
+│   │    ┌─────┐      │             │   RGB Color     │ ← Top     │
+│   │    │VTuber│     │      →      │   (Full Image)  │           │
+│   │    │Avatar│     │             ├─────────────────┤           │
+│   │    └─────┘      │             │   Alpha Gray    │ ← Bottom  │
+│   │ (Transparent BG) │             │ (White=Opaque)  │           │
+│   └─────────────────┘             └─────────────────┘           │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────┐
-│                      后期处理阶段 (剪辑软件)                      │
+│                  Post-Production (Editing Software)              │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│   V2 (内容层)                    最终效果                        │
-│   ┌─────────────────┐           ┌─────────────────┐            │
-│   │   RGB 彩色画面   │           │    ┌─────┐      │            │
-│   │   (裁剪下半部)   │    →      │    │VTuber│     │            │
-│   └─────────────────┘           │    │ 形象 │     │            │
-│           ↑                     │    └─────┘      │            │
-│     轨道遮罩 (Luma)              │   (透明背景)     │            │
-│           ↓                     └─────────────────┘            │
-│   V1 (遮罩层)                                                   │
-│   ┌─────────────────┐                                          │
-│   │   Alpha 灰度图   │                                          │
-│   │   (裁剪上半部)   │                                          │
-│   └─────────────────┘                                          │
+│   V2 (Content Layer)              Final Result                  │
+│   ┌─────────────────┐             ┌─────────────────┐           │
+│   │   RGB Color     │             │    ┌─────┐      │           │
+│   │  (Crop Bottom)  │      →      │    │VTuber│     │           │
+│   └─────────────────┘             │    │Avatar│     │           │
+│           ↑                       │    └─────┘      │           │
+│     Track Matte (Luma)            │ (Transparent BG) │           │
+│           ↓                       └─────────────────┘           │
+│   V1 (Matte Layer)                                              │
+│   ┌─────────────────┐                                           │
+│   │   Alpha Gray    │                                           │
+│   │   (Crop Top)    │                                           │
+│   └─────────────────┘                                           │
 │                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 安装
+## Installation
 
-### 方式一：从源码构建
+### Option 1: Build from Source
 
 **macOS**:
 ```bash
@@ -92,221 +94,213 @@ cd obs-alpha-packer
 .\build.ps1 -Install
 ```
 
-### 方式二：手动安装
+### Option 2: Manual Install
 
-下载预编译包后：
+After downloading pre-built package:
 
-**macOS**: 复制 `obs-alpha-packer.plugin` 到：
+**macOS**: Copy `obs-alpha-packer.plugin` to:
 ```
 ~/Library/Application Support/obs-studio/plugins/
 ```
 
-**Windows**: 复制文件夹到：
+**Windows**: Copy folder to:
 ```
 %APPDATA%\obs-studio\plugins\obs-alpha-packer\
 ```
 
-安装完成后**重启 OBS**。
+**Restart OBS** after installation.
 
 ---
 
-## OBS 录制设置
+## OBS Recording Settings
 
-### 方式一：Alpha 打包录制源（推荐）
+### Option 1: Alpha Packer Recorder Source (Recommended)
 
-这是最简单的方式，无需第三方插件。
+The simplest method, no third-party plugins required.
 
-#### 步骤 1：添加源
+#### Step 1: Add Source
 
-1. 在 OBS 的「来源」面板，点击 `+` 按钮
-2. 选择 **Alpha Packer Recorder**（或「Alpha 打包录制源」）
+1. In OBS "Sources" panel, click `+`
+2. Select **Alpha Packer Recorder**
 
-#### 步骤 2：配置设置
+#### Step 2: Configure Settings
 
-| 设置项 | 说明 | 建议值 |
-|--------|------|--------|
-| **目标源** | 选择要录制的透明源 | 你的 VTuber 源、浏览器源等 |
-| **输出目录** | 录制文件保存位置 | 选择磁盘空间充足的位置 |
-| **编码器** | 视频编码器 | x264 或硬件编码器 |
-| **码率控制** | 质量控制方式 | CQP（推荐） |
-| **CQP 值** | 质量参数 | 15-20（越小质量越高） |
+| Setting | Description | Recommended |
+|---------|-------------|-------------|
+| **Target Source** | Select transparent source to record | Your VTuber source, browser source, etc. |
+| **Output Directory** | Recording file save location | Location with sufficient disk space |
+| **Encoder** | Video encoder | x264 or hardware encoder |
+| **Rate Control** | Quality control method | CQP (Recommended) |
+| **CQP Value** | Quality parameter | 15-20 (lower = higher quality) |
 
-#### 步骤 3：开始录制
+#### Step 3: Start Recording
 
-1. 确认预览窗口显示正确（上半部分彩色，下半部分灰度）
-2. 点击 **开始录制**
-3. 进行你的直播/录制活动
-4. 完成后点击 **停止录制**
+1. Confirm preview shows correctly (top half color, bottom half grayscale)
+2. Click **Start Recording**
+3. Perform your streaming/recording activity
+4. Click **Stop Recording** when done
 
-#### 输出文件
+#### Output File
 
-录制文件保存在输出目录，文件名格式：
+Recording files saved in output directory, filename format:
 ```
 alpha_pack_YYYYMMDD_HHMMSS.mp4
 ```
 
-### 方式二：滤镜模式
+### Option 2: Filter Mode
 
-适合已有 Source Record 插件的用户。
+For users with Source Record plugin.
 
-1. 添加「源克隆」源 → 选择目标透明源
-2. 右键源克隆 → 滤镜 → 添加 **Alpha 通道打包器 (滤镜)**
-3. 添加 **Source Record** 滤镜进行录制
+1. Add "Source Clone" → Select target transparent source
+2. Right-click Source Clone → Filters → Add **Alpha Channel Packer (Filter)**
+3. Add **Source Record** filter for recording
 
 ---
 
-## 后期处理
+## Post-Production
 
-> **核心原理**：Alpha Pack 视频高度是原始的 2 倍（如 1920×2160）。上半部分是 RGB 彩色，下半部分是 Alpha 灰度。后期需要通过调整位置，让两层分别显示上/下半部分，然后用轨道遮罩合成。
+> **Core Principle**: Alpha Pack video height is 2× original (e.g., 1920×2160). Top half is RGB color, bottom half is Alpha grayscale. Post-production requires adjusting positions so two layers show top/bottom halves respectively, then compositing with track matte.
 
 ### Adobe Premiere Pro
 
-#### 方法一：位置调整法（推荐，最简单）
+#### Method 1: Position Adjustment (Recommended, Simplest)
 
-> 假设原始分辨率 1920×1080，Alpha Pack 视频为 1920×2160
+> Assuming original resolution 1920×1080, Alpha Pack video is 1920×2160
 
-**步骤 1：创建序列**
-- 文件 → 新建 → 序列
-- 分辨率：**1920×1080**（原始尺寸，不是 2160！）
-- 帧率：与录制一致
+**Step 1: Create Sequence**
+- File → New → Sequence
+- Resolution: **1920×1080** (original size, not 2160!)
+- Frame rate: Match recording
 
-**步骤 2：放置素材**
-- 将 Alpha Pack 视频拖入时间线
-- 按住 Alt 拖动复制一份
-- 确保两个素材对齐：
+**Step 2: Place Footage**
+- Drag Alpha Pack video to timeline
+- Alt+drag to duplicate
+- Ensure both clips aligned:
   ```
-  V2: alpha_pack_video.mp4  ← 内容层（上层）
-  V1: alpha_pack_video.mp4  ← 遮罩层（下层）
+  V2: alpha_pack_video.mp4  ← Content layer (top)
+  V1: alpha_pack_video.mp4  ← Matte layer (bottom)
   ```
 
-**步骤 3：调整内容层位置 (V2)**
-- 选中 V2 轨道的素材
-- 效果控件 → 运动 → **位置**
-- 将 Y 值改为 **1080**（等于序列高度）
-- 即位置设为：`960, 1080`
-- 此时画面显示视频的**上半部分（RGB 彩色）**
+**Step 3: Adjust Content Layer Position (V2)**
+- Select V2 track clip
+- Effect Controls → Motion → **Position**
+- Change Y value to **1080** (equals sequence height)
+- Position: `960, 1080`
+- Now shows video's **top half (RGB color)**
 
-**步骤 4：调整遮罩层位置 (V1)**
-- 选中 V1 轨道的素材
-- 效果控件 → 运动 → **位置**
-- 将 Y 值改为 **0**
-- 即位置设为：`960, 0`
-- 此时画面显示视频的**下半部分（Alpha 灰度）**
+**Step 4: Adjust Matte Layer Position (V1)**
+- Select V1 track clip
+- Effect Controls → Motion → **Position**
+- Change Y value to **0**
+- Position: `960, 0`
+- Now shows video's **bottom half (Alpha grayscale)**
 
-**步骤 5：应用轨道遮罩键**
-- 选中 **V2** 轨道的素材
-- 效果 → 视频效果 → 键控 → **轨道遮罩键**
-- 在效果控件中设置：
-  - **遮罩**：视频 1
-  - **合成使用**：遮罩亮度
+**Step 5: Apply Track Matte Key**
+- Select **V2** track clip
+- Effect → Video Effects → Keying → **Track Matte Key**
+- In Effect Controls set:
+  - **Matte**: Video 1
+  - **Composite Using**: Matte Luma
 
-**完成！** 现在 V2 的内容会根据 V1 的亮度显示透明度（白色=不透明，黑色=透明）。
+**Done!** V2 content now shows transparency based on V1 luminance (white=opaque, black=transparent).
 
-#### 位置值速查表
+#### Position Value Quick Reference
 
-| 序列高度 | V2 (内容层) 位置 Y | V1 (遮罩层) 位置 Y |
-|----------|-------------------|-------------------|
+| Sequence Height | V2 (Content) Position Y | V1 (Matte) Position Y |
+|-----------------|-------------------------|------------------------|
 | 1080 | 1080 | 0 |
 | 720 | 720 | 0 |
 | 1440 | 1440 | 0 |
 | 2160 | 2160 | 0 |
 
-> **规律**：V2 的 Y = 序列高度，V1 的 Y = 0
-
-#### 方法二：裁剪 + 位置调整
-
-如果你更习惯使用裁剪效果，也可以配合位置调整：
-
-1. V2：添加裁剪效果 → 底部 50%，位置 Y = 1080
-2. V1：添加裁剪效果 → 顶部 50%，位置 Y = 0
-3. V2 添加轨道遮罩键
-
-> 注意：单独使用裁剪而不调整位置会导致黑屏！
+> **Pattern**: V2 Y = sequence height, V1 Y = 0
 
 ---
 
 ### DaVinci Resolve
 
-#### 方法一：位置调整法（推荐）
+#### Method 1: Position Adjustment (Recommended)
 
-**步骤 1：创建时间线**
-- 媒体池右键 → 时间线 → 创建新时间线
-- 使用自定义设置：**1920×1080**（原始尺寸）
+**Step 1: Create Timeline**
+- Right-click Media Pool → Timeline → Create New Timeline
+- Use custom settings: **1920×1080** (original size)
 
-**步骤 2：放置素材**
+**Step 2: Place Footage**
 ```
-视频轨道 2: alpha_pack_video  ← 内容层
-视频轨道 1: alpha_pack_video  ← 遮罩层（Alt+拖动复制）
+Video Track 2: alpha_pack_video  ← Content layer
+Video Track 1: alpha_pack_video  ← Matte layer (Alt+drag to duplicate)
 ```
 
-**步骤 3：调整内容层 (轨道 2)**
-- 选中轨道 2 素材
-- 检查器 → 变换 → **位置 Y**
-- 设置为 **-540**（向上移动半个序列高度）
-- 或者用缩放和偏移：位置 Y = -0.5（归一化值）
+**Step 3: Adjust Content Layer (Track 2)**
+- Select Track 2 clip
+- Inspector → Transform → **Position Y**
+- Set to **-540** (move up half sequence height)
 
-**步骤 4：调整遮罩层 (轨道 1)**
-- 选中轨道 1 素材
-- 检查器 → 变换 → **位置 Y**
-- 设置为 **540**（向下移动半个序列高度）
-- 或者用缩放和偏移：位置 Y = 0.5
+**Step 4: Adjust Matte Layer (Track 1)**
+- Select Track 1 clip
+- Inspector → Transform → **Position Y**
+- Set to **540** (move down half sequence height)
 
-**步骤 5：设置遮罩**
-- 选中轨道 2 素材
-- 检查器 → 合成 → 勾选 **使用轨道遮罩**
-- 确保遮罩类型是亮度
-
-#### 方法二：Fusion 节点法（更精确）
-
-1. 选中素材，右键 → **在 Fusion 中打开**
-2. 添加节点：
-   ```
-   MediaIn → Crop1 (上半部分) → Merge → MediaOut
-                                  ↑
-   MediaIn → Crop2 (下半部分) → Luma Keyer
-   ```
+**Step 5: Set Matte**
+- Select Track 2 clip
+- Inspector → Composite → Check **Use Track Matte**
+- Ensure matte type is Luma
 
 ---
 
 ### Adobe After Effects
 
-#### 方法一：位置调整法（推荐）
+#### Method 1: Position Adjustment (Recommended)
 
-**步骤 1：创建合成**
-- 合成 → 新建合成
-- 分辨率：**1920×1080**（原始尺寸）
+**Step 1: Create Composition**
+- Composition → New Composition
+- Resolution: **1920×1080** (original size)
 
-**步骤 2：添加素材**
-- 将 Alpha Pack 视频拖入时间线两次
+**Step 2: Add Footage**
+- Drag Alpha Pack video to timeline twice
 ```
-图层 1: alpha_pack_video  ← 内容层（上）
-图层 2: alpha_pack_video  ← 遮罩层（下）
+Layer 1: alpha_pack_video  ← Content layer (top)
+Layer 2: alpha_pack_video  ← Matte layer (bottom)
 ```
 
-**步骤 3：调整内容层位置 (图层 1)**
-- 选中图层 1
-- 按 P 显示位置属性
-- 设置位置为：`960, 1080`（Y = 合成高度）
-- 此时显示视频的**上半部分（RGB）**
+**Step 3: Adjust Content Layer Position (Layer 1)**
+- Select Layer 1
+- Press P for Position property
+- Set position: `960, 1080` (Y = composition height)
+- Shows video's **top half (RGB)**
 
-**步骤 4：调整遮罩层位置 (图层 2)**
-- 选中图层 2
-- 按 P 显示位置属性
-- 设置位置为：`960, 0`（Y = 0）
-- 此时显示视频的**下半部分（Alpha）**
+**Step 4: Adjust Matte Layer Position (Layer 2)**
+- Select Layer 2
+- Press P for Position property
+- Set position: `960, 0` (Y = 0)
+- Shows video's **bottom half (Alpha)**
 
-**步骤 5：设置轨道遮罩**
-- 确保时间线面板显示「模式」列（F4 切换）
-- 在图层 1 的「轨道遮罩」下拉菜单选择：**亮度遮罩 "图层2名称"**
+**Step 5: Set Track Matte**
+- Ensure timeline shows "Modes" column (F4 to toggle)
+- In Layer 1's "Track Matte" dropdown select: **Luma Matte "Layer 2 name"**
 
-#### 使用表达式（自动适配任意分辨率）
+#### Fix Black Edges: Pre-compose Method (Recommended)
 
-内容层位置表达式：
+> ⚠️ **Important**: AE and PR have different default Alpha handling modes. Without this step, semi-transparent edges will have black fringing.
+
+After completing track matte setup:
+
+1. **Pre-compose**: Select both layers (Layer 1 and Layer 2), right-click → **"Pre-compose"**
+   - Check **"Move all attributes into the new composition"**
+   - Name it "Transparent Character" or similar
+2. **Apply Effect**: Select pre-comp layer, search and add **"Remove Color Matting"** effect
+   - Location: Effect → Channel → Remove Color Matting
+   - This effect uses the Alpha channel to reverse-calculate and remove premultiplied black background, restoring correct semi-transparent colors
+3. **Done**: Black edges disappear immediately, export normally
+
+#### Using Expressions (Auto-adapt to any resolution)
+
+Content layer position expression:
 ```javascript
 [thisComp.width/2, thisComp.height]
 ```
 
-遮罩层位置表达式：
+Matte layer position expression:
 ```javascript
 [thisComp.width/2, 0]
 ```
@@ -315,184 +309,184 @@ alpha_pack_YYYYMMDD_HHMMSS.mp4
 
 ### Final Cut Pro
 
-#### 位置调整法
+#### Position Adjustment Method
 
-**步骤 1：创建项目**
-- 文件 → 新建 → 项目
-- 分辨率：**1920×1080**（原始尺寸）
+**Step 1: Create Project**
+- File → New → Project
+- Resolution: **1920×1080** (original size)
 
-**步骤 2：放置素材**
-- 将 Alpha Pack 视频拖到时间线
-- 按住 Option 拖动复制一份
-- 上层为内容层，下层为遮罩层
+**Step 2: Place Footage**
+- Drag Alpha Pack video to timeline
+- Option+drag to duplicate
+- Top layer is content, bottom layer is matte
 
-**步骤 3：调整内容层（上层）**
-- 选中上层素材
-- 视频检查器 → 变换 → **位置 Y**
-- 设置为 **-540**（向上偏移半个画面高度）
+**Step 3: Adjust Content Layer (Top)**
+- Select top layer clip
+- Video Inspector → Transform → **Position Y**
+- Set to **-540** (offset up half frame height)
 
-**步骤 4：调整遮罩层（下层）**
-- 选中下层素材
-- 视频检查器 → 变换 → **位置 Y**
-- 设置为 **540**（向下偏移半个画面高度）
+**Step 4: Adjust Matte Layer (Bottom)**
+- Select bottom layer clip
+- Video Inspector → Transform → **Position Y**
+- Set to **540** (offset down half frame height)
 
-**步骤 5：应用遮罩**
-- 选中上层素材
-- 视频检查器 → 合成
-- 遮罩模式：**亮度遮罩**
-- 遮罩源：选择下层素材
+**Step 5: Apply Matte**
+- Select top layer clip
+- Video Inspector → Compositing
+- Matte Mode: **Luma Matte**
+- Matte Source: Select bottom layer clip
 
 ---
 
-## 推荐设置
+## Recommended Settings
 
-### 录制质量设置
+### Recording Quality
 
-| 用途 | 编码器 | 码率控制 | 参数 | 文件大小参考 |
-|------|--------|----------|------|--------------|
-| **最高质量** | x264 | CQP | 15 | ~500MB/分钟 |
-| **高质量** | x264 / HEVC | CQP | 18 | ~200MB/分钟 |
-| **平衡** | H.264 硬件 | CQP | 20 | ~100MB/分钟 |
-| **小文件** | H.264 硬件 | CBR | 15 Mbps | ~110MB/分钟 |
+| Use Case | Encoder | Rate Control | Value | File Size Reference |
+|----------|---------|--------------|-------|---------------------|
+| **Highest Quality** | x264 | CQP | 15 | ~500MB/min |
+| **High Quality** | x264 / HEVC | CQP | 18 | ~200MB/min |
+| **Balanced** | H.264 Hardware | CQP | 20 | ~100MB/min |
+| **Small File** | H.264 Hardware | CBR | 15 Mbps | ~110MB/min |
 
-### 编码器选择
+### Encoder Selection
 
-| 平台 | 推荐编码器 |
-|------|-----------|
-| **macOS (Apple Silicon)** | Apple VT H264/HEVC 硬件编码器 |
+| Platform | Recommended Encoder |
+|----------|---------------------|
+| **macOS (Apple Silicon)** | Apple VT H264/HEVC Hardware |
 | **macOS (Intel)** | x264 |
 | **Windows (NVIDIA)** | NVENC H.264/HEVC |
 | **Windows (AMD)** | AMF H.264/HEVC |
 | **Windows (Intel)** | QuickSync H.264/HEVC |
-| **通用** | x264（最佳兼容性） |
+| **Universal** | x264 (best compatibility) |
 
-### 分辨率考虑
+### Resolution Considerations
 
-录制分辨率会翻倍（高度×2）：
+Recording resolution doubles (height×2):
 
-| 源分辨率 | 输出分辨率 | 说明 |
-|----------|-----------|------|
-| 1920×1080 | 1920×2160 | 4K 级别输出 |
-| 1280×720 | 1280×1440 | 适合中等质量 |
-| 2560×1440 | 2560×2880 | 高分辨率源 |
+| Source Resolution | Output Resolution | Notes |
+|-------------------|-------------------|-------|
+| 1920×1080 | 1920×2160 | 4K level output |
+| 1280×720 | 1280×1440 | Medium quality |
+| 2560×1440 | 2560×2880 | High resolution source |
 
 ---
 
-## 常见问题
+## FAQ
 
-### 录制问题
+### Recording Issues
 
-**Q: 预览黑屏？**
-> A: 检查是否选择了目标源，且目标源本身有内容显示。
+**Q: Preview is black?**
+> A: Check if target source is selected and has content display.
 
-**Q: 录制文件在哪里？**
-> A: 在设置的输出目录，文件名格式为 `alpha_pack_YYYYMMDD_HHMMSS.mp4`
+**Q: Where are recording files?**
+> A: In the output directory, filename format: `alpha_pack_YYYYMMDD_HHMMSS.mp4`
 
-**Q: 录制后只有黑屏或白屏？**
-> A: 确认目标源确实有 Alpha 通道。普通视频源、显示器捕获等没有透明通道。
+**Q: Recording shows only black or white?**
+> A: Confirm target source actually has Alpha channel. Regular video sources, display capture, etc. have no transparency.
 
-**Q: 支持哪些透明源？**
+**Q: What transparent sources are supported?**
 > A:
-> - 浏览器源（HTML/CSS 透明背景）
-> - PNG/GIF 图像（带透明通道）
-> - NDI 源（支持 Alpha）
-> - 部分游戏捕获（如 Unity 游戏设置透明背景）
-> - VTuber 软件输出（VTube Studio、Live2D 等）
+> - Browser source (HTML/CSS transparent background)
+> - PNG/GIF images (with Alpha channel)
+> - NDI source (with Alpha support)
+> - Some game capture (e.g., Unity games with transparent background)
+> - VTuber software output (VTube Studio, Live2D, etc.)
 
-### 后期处理问题
+### Post-Production Issues
 
-**Q: 轨道遮罩后边缘有黑边/白边？**
-> A: 检查裁剪是否精确为 50%，以及两层的位置是否正确对齐。
+**Q: Black/white edges after track matte?**
+> A: Check if crop is exactly 50%, and both layer positions are correctly aligned.
 
-**Q: Alpha 通道方向反了（该透明的地方不透明）？**
-> A: 在轨道遮罩设置中勾选「反转遮罩」或「反转 Alpha」。
+**Q: Alpha channel inverted (transparent where should be opaque)?**
+> A: In track matte settings, check "Invert Matte" or "Invert Alpha".
 
-**Q: 画面有偏移？**
-> A: 裁剪后需要调整图层的 Y 位置。内容层向上移动，遮罩层向下移动。
+**Q: Image offset?**
+> A: After cropping, adjust layer Y position. Content layer moves up, matte layer moves down.
 
-**Q: 导出后透明丢失？**
-> A: 确保导出格式支持 Alpha 通道：
-> - ProRes 4444 (推荐)
+**Q: Transparency lost after export?**
+> A: Ensure export format supports Alpha channel:
+> - ProRes 4444 (recommended)
 > - DNxHR 444
-> - Animation (仅 macOS)
-> - PNG 序列
+> - Animation (macOS only)
+> - PNG Sequence
 > - WebM (VP9)
 
 ---
 
-## 技术规格
+## Technical Specifications
 
-### 输出格式
+### Output Format
 
-| 属性 | 值 |
-|------|-----|
-| 容器 | MP4 |
-| 视频编码 | H.264 / HEVC（取决于选择） |
-| 音频编码 | AAC 128kbps |
-| 像素格式 | YUV 4:2:0 |
-| 色彩空间 | sRGB |
+| Property | Value |
+|----------|-------|
+| Container | MP4 |
+| Video Encoding | H.264 / HEVC (depending on selection) |
+| Audio Encoding | AAC 128kbps |
+| Pixel Format | YUV 4:2:0 |
+| Color Space | sRGB |
 
-### 系统要求
+### System Requirements
 
-| 项目 | 最低要求 |
+| Item | Minimum |
 |------|---------|
 | OBS Studio | 28.0+ |
 | macOS | 10.15+ |
 | Windows | 10/11 64-bit |
-| GPU | 支持 OpenGL 4.1+ |
+| GPU | OpenGL 4.1+ support |
 
-### 性能影响
+### Performance Impact
 
-- GPU 使用率：+5-15%（取决于分辨率）
-- 内存使用：+50-200MB
-- 磁盘写入：取决于码率设置
-
----
-
-## 附录：快速参考卡
-
-### OBS 设置速查
-
-```
-1. 来源 → + → Alpha Packer Recorder
-2. 目标源 → [你的透明源]
-3. 输出目录 → [选择位置]
-4. 编码器 → x264 或硬件
-5. 码率控制 → CQP
-6. CQP 值 → 18
-7. 点击「开始录制」
-```
-
-### Premiere Pro 速查（1920×1080 序列）
-
-```
-V2: 视频素材，位置 Y=1080，添加轨道遮罩键(遮罩亮度,V1)
-V1: 视频素材，位置 Y=0
-```
-
-### DaVinci Resolve 速查
-
-```
-轨道2: 视频素材，位置 Y=-540，合成→使用轨道遮罩
-轨道1: 视频素材，位置 Y=540
-```
-
-### After Effects 速查（1920×1080 合成）
-
-```
-图层1: 视频素材，位置(960,1080)，轨道遮罩→亮度遮罩(图层2)
-图层2: 视频素材，位置(960,0)
-```
-
-### 通用位置公式
-
-| 软件 | 内容层 (显示RGB) | 遮罩层 (显示Alpha) |
-|------|------------------|-------------------|
-| Premiere Pro | Y = 序列高度 | Y = 0 |
-| After Effects | Y = 合成高度 | Y = 0 |
-| DaVinci Resolve | Y = -序列高度/2 | Y = +序列高度/2 |
-| Final Cut Pro | Y = -序列高度/2 | Y = +序列高度/2 |
+- GPU usage: +5-15% (depends on resolution)
+- Memory usage: +50-200MB
+- Disk write: Depends on bitrate settings
 
 ---
 
-*文档版本: 1.2.0 | 最后更新: 2026-02*
+## Appendix: Quick Reference Cards
+
+### OBS Settings Quick Reference
+
+```
+1. Sources → + → Alpha Packer Recorder
+2. Target Source → [Your transparent source]
+3. Output Directory → [Choose location]
+4. Encoder → x264 or hardware
+5. Rate Control → CQP
+6. CQP Value → 18
+7. Click "Start Recording"
+```
+
+### Premiere Pro Quick Reference (1920×1080 sequence)
+
+```
+V2: Video clip, Position Y=1080, Add Track Matte Key (Matte Luma, V1)
+V1: Video clip, Position Y=0
+```
+
+### DaVinci Resolve Quick Reference
+
+```
+Track 2: Video clip, Position Y=-540, Composite→Use Track Matte
+Track 1: Video clip, Position Y=540
+```
+
+### After Effects Quick Reference (1920×1080 composition)
+
+```
+Layer 1: Video clip, Position(960,1080), Track Matte→Luma Matte(Layer 2)
+Layer 2: Video clip, Position(960,0)
+```
+
+### Universal Position Formula
+
+| Software | Content Layer (Show RGB) | Matte Layer (Show Alpha) |
+|----------|--------------------------|--------------------------|
+| Premiere Pro | Y = Sequence Height | Y = 0 |
+| After Effects | Y = Composition Height | Y = 0 |
+| DaVinci Resolve | Y = -Sequence Height/2 | Y = +Sequence Height/2 |
+| Final Cut Pro | Y = -Sequence Height/2 | Y = +Sequence Height/2 |
+
+---
+
+*Documentation Version: 1.4.0 | Last Updated: 2026-02*
