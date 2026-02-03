@@ -397,7 +397,8 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 static struct obs_source_info proxy_source_info = {
 	.id = "alpha_packer_proxy",
 	.type = OBS_SOURCE_TYPE_INPUT,
-	.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW,
+	/* OBS_SOURCE_CAP_DISABLED hides this source from the "Add Source" menu */
+	.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW | OBS_SOURCE_CAP_DISABLED,
 	.get_name = proxy_source_get_name,
 	.create = proxy_source_create,
 	.destroy = proxy_source_destroy,
