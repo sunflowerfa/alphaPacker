@@ -326,8 +326,7 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	UNUSED_PARAMETER(effect);
 
 	if (!g_recording_instance || !g_recording_instance->target_source) {
-		blog(LOG_DEBUG, "[alpha_packer] proxy_source_render: no recording instance or target source");
-		return;
+		return;  /* Remove verbose debug logging for performance */
 	}
 
 	struct alpha_packer_source_data *src = g_recording_instance;
@@ -336,7 +335,6 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	uint32_t base_height = obs_source_get_base_height(src->target_source);
 
 	if (base_width == 0 || base_height == 0) {
-		blog(LOG_DEBUG, "[alpha_packer] proxy_source_render: target source has zero dimensions");
 		return;
 	}
 
@@ -348,7 +346,6 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	gs_texrender_reset(src->texrender);
 
 	if (!gs_texrender_begin(src->texrender, base_width, base_height)) {
-		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: gs_texrender_begin failed");
 		return;
 	}
 
@@ -368,14 +365,12 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 
 	gs_texture_t *tex = gs_texrender_get_texture(src->texrender);
 	if (!tex) {
-		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: failed to get texture from texrender");
 		return;
 	}
 
 	/* Render packed output using alpha packer effect */
 	gs_effect_t *eff = src->effect;
 	if (!eff) {
-		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: effect is NULL");
 		return;
 	}
 
@@ -650,6 +645,22 @@ static bool is_windows_hw_encoder(const char *encoder_id)
 	       strstr(encoder_id, "jim_nvenc") != NULL;
 }
 
+/* Helper: Check if encoder is AMD AMF encoder */
+static bool is_amf_encoder(const char *encoder_id)
+{
+	if (!encoder_id)
+		return false;
+	return strstr(encoder_id, "amf") != NULL;
+}
+
+/* Helper: Check if encoder is Intel QSV encoder */
+static bool is_qsv_encoder(const char *encoder_id)
+{
+	if (!encoder_id)
+		return false;
+	return strstr(encoder_id, "qsv") != NULL;
+}
+
 /* Helper: Check if encoder is VideoToolbox hardware encoder */
 static bool is_videotoolbox_encoder(const char *encoder_id)
 {
@@ -728,14 +739,22 @@ static const char *get_windows_hevc_fallback_encoder(void)
 	/* Try QSV HEVC */
 	if (obs_get_encoder_caps("obs_qsv11_hevc"))
 		return "obs_qsv11_hevc";
+	/* Try QSV AV1 (Arc GPUs) */
+	if (obs_get_encoder_caps("obs_qsv11_av1"))
+		return "obs_qsv11_av1";
 	/* Try AMF HEVC */
 	if (obs_get_encoder_caps("h265_texture_amf"))
 		return "h265_texture_amf";
-	/* No hardware HEVC available */
+	/* Try AMF AV1 (RX 7000 series) */
+	if (obs_get_encoder_caps("av1_texture_amf"))
+		return "av1_texture_amf";
+	/* No hardware HEVC/AV1 available */
 	return NULL;
 }
 
-/* NVENC maximum dimension (RTX 40 series supports 8192x8192) */
+/* NVENC H.264 maximum dimension (4096 on all NVIDIA GPUs) */
+#define NVENC_H264_MAX_DIMENSION 4096
+/* NVENC HEVC/AV1 maximum dimension (RTX 40 series supports 8192x8192) */
 #define NVENC_MAX_DIMENSION 8192
 
 /* Recording functions */
@@ -821,7 +840,25 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		}
 	}
 
-	/* Check NVENC dimension limits (max 8192x8192 for RTX 40 series)
+	/* Check NVENC H.264 dimension limit (max 4096 per dimension)
+	 * H.264 NVENC has a stricter limit than HEVC/AV1, fallback to HEVC if exceeded */
+	if (is_h264_encoder(encoder_id) && strstr(encoder_id, "nvenc") != NULL) {
+		if (out_width > NVENC_H264_MAX_DIMENSION || out_height > NVENC_H264_MAX_DIMENSION) {
+			blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u exceeds NVENC H.264 max dimension (%u), "
+			                  "falling back to HEVC encoder",
+			                  out_width, out_height, NVENC_H264_MAX_DIMENSION);
+			const char *fallback = get_windows_hevc_fallback_encoder();
+			if (fallback) {
+				blog(LOG_INFO, "[alpha_packer] Falling back to encoder: %s", fallback);
+				encoder_id = fallback;
+			} else {
+				blog(LOG_ERROR, "[alpha_packer] No HEVC/AV1 encoder available for fallback");
+				return;
+			}
+		}
+	}
+
+	/* Check NVENC HEVC/AV1 dimension limits (max 8192x8192 for RTX 40 series)
 	 * If height exceeds limit, we need to scale down the output */
 	if (strstr(encoder_id, "nvenc") != NULL) {
 		if (out_height > NVENC_MAX_DIMENSION || out_width > NVENC_MAX_DIMENSION) {
@@ -900,30 +937,39 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 	view_ovi.output_width = out_width;
 	view_ovi.output_height = out_height;
 
-	/* Determine output frame rate based on fps_mode setting
-	 * 0=Auto (reduce fps for high resolution)
-	 * 1=30fps (force 30fps)
-	 * 2=60fps (use source fps, may cause frame drops at high resolution) */
+	/* Enable GPU conversion for hardware encoder compatibility
+	 * This allows NVENC/QSV/AMF to receive NV12 textures directly */
+	view_ovi.gpu_conversion = true;
+
+	/* Determine frame rate divisor based on fps_mode setting
+	 * Using frame_rate_divisor instead of modifying view fps to avoid queue buildup
+	 * 0=Auto (reduce fps for high resolution with software encoder only)
+	 * 1=30fps (use divisor=2 if source is 60fps)
+	 * 2=60fps (use source fps, divisor=1) */
 	int fps_mode = src->fps_mode;
+	bool is_hw_enc = is_windows_hw_encoder(encoder_id) || is_videotoolbox_encoder(encoder_id);
+	uint32_t frame_rate_divisor = 1;
+
 	if (fps_mode == 0) {
-		/* Auto mode: reduce frame rate for high resolution to prevent encoding lag
-		 * VideoToolbox requires CPU frame transfer which is slow at high resolution
-		 * Threshold: ~8M pixels (roughly 4K) at 60fps is the limit */
+		/* Auto mode: only reduce frame rate for software encoders at high resolution */
 		uint64_t total_pixels = (uint64_t)out_width * out_height;
-		if (total_pixels > 8000000 && ovi.fps_num > 30) {
-			view_ovi.fps_num = 30;
-			view_ovi.fps_den = 1;
-			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u detected, "
-			               "auto-reducing encoding fps to 30",
-			               out_width, out_height);
+		if (!is_hw_enc && total_pixels > 8000000 && ovi.fps_num > 30) {
+			frame_rate_divisor = 2;
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u with software encoder, "
+			               "using frame_rate_divisor=%u for ~%ufps",
+			               out_width, out_height, frame_rate_divisor, ovi.fps_num / frame_rate_divisor);
 		}
 	} else if (fps_mode == 1) {
-		/* Force 30fps */
-		view_ovi.fps_num = 30;
-		view_ovi.fps_den = 1;
-		blog(LOG_INFO, "[alpha_packer] FPS mode set to 30fps");
+		/* Force 30fps using divisor */
+		if (ovi.fps_num >= 60) {
+			frame_rate_divisor = 2;
+		} else if (ovi.fps_num >= 48) {
+			frame_rate_divisor = 2; /* 48fps -> 24fps, close enough */
+		}
+		blog(LOG_INFO, "[alpha_packer] FPS mode set to 30fps, using frame_rate_divisor=%u",
+		               frame_rate_divisor);
 	}
-	/* fps_mode == 2: keep source fps (may cause frame drops) */
+	/* fps_mode == 2: keep source fps, divisor=1 */
 
 	/* Add view to OBS rendering loop - this creates a video_t */
 	src->view_video = obs_view_add2(src->record_view, &view_ovi);
@@ -1007,10 +1053,55 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
 			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
 		}
-	} else if (is_windows_hw_encoder(encoder_id)) {
-		/* Windows hardware encoder settings (NVENC, QSV, AMF) */
+	} else if (is_amf_encoder(encoder_id)) {
+		/* AMD AMF hardware encoder settings */
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+
 		if (src->rate_control == 2) {
-			/* CQ mode for NVENC */
+			/* CQP mode for AMF */
+			obs_data_set_int(encoder_settings, "cqp", src->cqp);
+			obs_data_set_string(encoder_settings, "rate_control", "CQP");
+		} else if (src->rate_control == 1) {
+			/* VBR mode - use VBR_LAT for lower latency */
+			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
+			obs_data_set_string(encoder_settings, "rate_control", "VBR_LAT");
+		} else {
+			/* CBR mode */
+			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
+			obs_data_set_string(encoder_settings, "rate_control", "CBR");
+		}
+
+		/* AMF profile and basic settings */
+		obs_data_set_string(encoder_settings, "profile", "main");
+		obs_data_set_int(encoder_settings, "bf", 0);  /* Disable B-frames */
+		obs_data_set_int(encoder_settings, "keyint_sec", 2);
+
+		/* AMF quality/speed presets based on resolution */
+		if (total_pixels > 8000000) {
+			/* 4K+ (>8M pixels): Maximum speed */
+			obs_data_set_string(encoder_settings, "preset", "speed");
+			obs_data_set_string(encoder_settings, "usage", "ultralowlatency");
+			obs_data_set_bool(encoder_settings, "vbaq", false);  /* Disable VBAQ for speed */
+			obs_data_set_bool(encoder_settings, "enforce_hrd", false);
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using AMF speed/ULL preset",
+			     out_width, out_height);
+		} else {
+			/* Lower resolution: balanced settings */
+			obs_data_set_string(encoder_settings, "preset", "balanced");
+			obs_data_set_string(encoder_settings, "usage", "lowlatency");
+		}
+
+		/* For high resolution, increase bitrate limit */
+		if (total_pixels > 1920 * 1080 * 2) {
+			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
+			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
+		}
+	} else if (is_qsv_encoder(encoder_id)) {
+		/* Intel QSV hardware encoder settings */
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+		if (src->rate_control == 2) {
+			/* CQP mode for QSV */
 			obs_data_set_int(encoder_settings, "cqp", src->cqp);
 			obs_data_set_string(encoder_settings, "rate_control", "CQP");
 		} else if (src->rate_control == 1) {
@@ -1023,21 +1114,70 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			obs_data_set_string(encoder_settings, "rate_control", "CBR");
 		}
 
-		/* Set profile for better compatibility */
+		/* QSV profile and basic settings */
 		obs_data_set_string(encoder_settings, "profile", "main");
-
-		/* Reduce B-frames for lower latency */
-		obs_data_set_int(encoder_settings, "bf", 0);
+		obs_data_set_int(encoder_settings, "bf", 0);  /* Disable B-frames */
 		obs_data_set_int(encoder_settings, "keyint_sec", 2);
 
-		/* NVENC specific: use P4 preset for balanced speed/quality */
-		if (strstr(encoder_id, "nvenc") != NULL) {
+		/* QSV target usage (1=quality, 7=speed) */
+		if (total_pixels > 8000000) {
+			/* 4K+ (>8M pixels): Maximum speed */
+			obs_data_set_int(encoder_settings, "target_usage", 7);
+			obs_data_set_bool(encoder_settings, "lookahead", false);
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using QSV speed preset (TU7)",
+			     out_width, out_height);
+		} else {
+			/* Lower resolution: balanced */
+			obs_data_set_int(encoder_settings, "target_usage", 4);
+		}
+
+		/* For high resolution, increase bitrate limit */
+		if (total_pixels > 1920 * 1080 * 2) {
+			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
+			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
+		}
+	} else if (strstr(encoder_id, "nvenc") != NULL) {
+		/* NVIDIA NVENC hardware encoder settings */
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+		if (src->rate_control == 2) {
+			/* CQP mode for NVENC */
+			obs_data_set_int(encoder_settings, "cqp", src->cqp);
+			obs_data_set_string(encoder_settings, "rate_control", "CQP");
+		} else if (src->rate_control == 1) {
+			/* VBR mode */
+			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
+			obs_data_set_string(encoder_settings, "rate_control", "VBR");
+		} else {
+			/* CBR mode */
+			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
+			obs_data_set_string(encoder_settings, "rate_control", "CBR");
+		}
+
+		/* NVENC profile and basic settings */
+		obs_data_set_string(encoder_settings, "profile", "main");
+		obs_data_set_int(encoder_settings, "bf", 0);  /* Disable B-frames */
+		obs_data_set_int(encoder_settings, "keyint_sec", 2);
+
+		/* NVENC specific optimizations based on resolution */
+		if (total_pixels > 8000000) {
+			/* 4K+ (>8M pixels): Use fastest settings to prevent frame drops */
+			obs_data_set_string(encoder_settings, "preset", "p1");
+			obs_data_set_string(encoder_settings, "tune", "ull"); /* ultra low latency */
+			obs_data_set_string(encoder_settings, "multipass", "disabled");
+			obs_data_set_bool(encoder_settings, "lookahead", false);
+			obs_data_set_bool(encoder_settings, "psycho_aq", false);
+			obs_data_set_bool(encoder_settings, "adaptive_quantization", false);
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P1/ULL preset",
+			     out_width, out_height);
+		} else {
+			/* Lower resolution: balanced settings */
 			obs_data_set_string(encoder_settings, "preset", "p4");
 			obs_data_set_string(encoder_settings, "tune", "ll"); /* low latency */
 		}
 
 		/* For high resolution, increase bitrate limit */
-		if (out_width * out_height > 1920 * 1080 * 2) {
+		if (total_pixels > 1920 * 1080 * 2) {
 			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
 			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
 		}
@@ -1060,8 +1200,24 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			obs_data_set_string(encoder_settings, "rate_control", "CBR");
 		}
 
-		/* For high resolution, use faster preset to reduce encoding lag */
-		if (out_width * out_height > 1920 * 1080 * 2) {
+		/* x264 optimization based on resolution */
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+		if (total_pixels > 8000000) {
+			/* 4K+ (>8M pixels): Use ultrafast with zero latency */
+			obs_data_set_string(encoder_settings, "preset", "ultrafast");
+			obs_data_set_string(encoder_settings, "tune", "zerolatency");
+			/* Disable features that cause encoding lag */
+			obs_data_set_string(encoder_settings, "x264opts",
+				"bframes=0:ref=1:rc-lookahead=0:sync-lookahead=0:me=dia:subme=0:trellis=0");
+			blog(LOG_WARNING, "[alpha_packer] High resolution %ux%u with x264: using ultrafast preset. "
+			                  "Consider using NVENC/HEVC for better performance.", out_width, out_height);
+		} else if (total_pixels > 4000000) {
+			/* 2K-4K: Use superfast */
+			obs_data_set_string(encoder_settings, "preset", "superfast");
+			obs_data_set_string(encoder_settings, "tune", "zerolatency");
+		} else {
+			/* Lower resolution: veryfast is acceptable */
 			obs_data_set_string(encoder_settings, "preset", "veryfast");
 		}
 	}
@@ -1081,6 +1237,14 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		obs_view_destroy(src->record_view);
 		src->record_view = NULL;
 		return;
+	}
+
+	/* Apply frame rate divisor if needed (for 30fps mode)
+	 * This must be done before setting video and before encoder starts */
+	if (frame_rate_divisor > 1) {
+		obs_encoder_set_frame_rate_divisor(src->video_encoder, frame_rate_divisor);
+		blog(LOG_INFO, "[alpha_packer] Applied frame_rate_divisor=%u to encoder",
+		               frame_rate_divisor);
 	}
 
 	/* Connect encoder to view's video output - this uses OBS native GPU pipeline */
@@ -1231,7 +1395,7 @@ static void alpha_source_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, S_SOURCE, "");
 	obs_data_set_default_string(settings, S_ENCODER, "obs_x264");
-	obs_data_set_default_int(settings, S_BITRATE, 10000);
+	obs_data_set_default_int(settings, S_BITRATE, 20000);
 	obs_data_set_default_int(settings, S_CQP, 18);
 	obs_data_set_default_int(settings, S_RATE_CONTROL, 2); /* CQP by default */
 }
@@ -1390,6 +1554,69 @@ EXPORT const char *alpha_packer_get_current_source(void)
 	if (!g_recording_instance)
 		return NULL;
 	return g_recording_instance->source_name;
+}
+
+EXPORT int alpha_packer_get_frames_dropped(void)
+{
+	if (!g_recording_instance || !g_recording_instance->output)
+		return 0;
+	return obs_output_get_frames_dropped(g_recording_instance->output);
+}
+
+EXPORT int alpha_packer_get_output_total_frames(void)
+{
+	if (!g_recording_instance || !g_recording_instance->output)
+		return 0;
+	return obs_output_get_total_frames(g_recording_instance->output);
+}
+
+EXPORT uint64_t alpha_packer_get_total_bytes(void)
+{
+	if (!g_recording_instance || !g_recording_instance->output)
+		return 0;
+	return obs_output_get_total_bytes(g_recording_instance->output);
+}
+
+EXPORT uint32_t alpha_packer_get_skipped_frames(void)
+{
+	if (!g_recording_instance || !g_recording_instance->view_video)
+		return 0;
+	return video_output_get_skipped_frames(g_recording_instance->view_video);
+}
+
+EXPORT uint32_t alpha_packer_get_video_total_frames(void)
+{
+	if (!g_recording_instance || !g_recording_instance->view_video)
+		return 0;
+	return video_output_get_total_frames(g_recording_instance->view_video);
+}
+
+EXPORT const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
+                                                      uint32_t packed_width,
+                                                      uint32_t packed_height)
+{
+#ifdef _WIN32
+	/* NVENC H.264: max 4096 per dimension */
+	if (encoder_id && strstr(encoder_id, "nvenc") != NULL &&
+	    is_h264_encoder(encoder_id)) {
+		if (packed_width > NVENC_H264_MAX_DIMENSION ||
+		    packed_height > NVENC_H264_MAX_DIMENSION) {
+			return get_windows_hevc_fallback_encoder();
+		}
+	}
+	/* Generic H.264 macroblock limit check */
+	if (encoder_id && is_h264_encoder(encoder_id) &&
+	    exceeds_h264_limits(packed_width, packed_height)) {
+		return get_windows_hevc_fallback_encoder();
+	}
+#endif
+#ifdef __APPLE__
+	/* VideoToolbox H.264: max height 2304 */
+	if (encoder_id && is_h264_hw_encoder(encoder_id) && packed_height > 2304) {
+		return "com.apple.videotoolbox.videoencoder.ave.hevc";
+	}
+#endif
+	return NULL;
 }
 
 /* ============================================================================

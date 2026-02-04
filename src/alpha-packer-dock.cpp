@@ -25,6 +25,7 @@
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QFileDialog>
 #include <QMessageBox>
@@ -53,6 +54,14 @@ extern "C" {
 	extern void alpha_packer_finish_stop_recording(void);
 	extern bool alpha_packer_is_recording(void);
 	extern uint64_t alpha_packer_get_record_time(void);
+	extern int alpha_packer_get_frames_dropped(void);
+	extern int alpha_packer_get_output_total_frames(void);
+	extern uint64_t alpha_packer_get_total_bytes(void);
+	extern uint32_t alpha_packer_get_skipped_frames(void);
+	extern uint32_t alpha_packer_get_video_total_frames(void);
+	extern const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
+	                                                      uint32_t packed_width,
+	                                                      uint32_t packed_height);
 }
 
 // Source enumeration callback
@@ -88,6 +97,8 @@ AlphaPackerDock::AlphaPackerDock(QWidget *parent)
 	, isStopping(false)
 	, stopCheckCount(0)
 	, recordStartTime(0)
+	, lastBytes(0)
+	, lastBytesTime(0)
 {
 	setupUI();
 	loadSettings();
@@ -189,6 +200,8 @@ void AlphaPackerDock::setupUI()
 		uint32_t caps = obs_get_encoder_caps(encoder_id);
 		if ((caps & OBS_ENCODER_CAP_DEPRECATED) != 0)
 			continue;
+		if ((caps & OBS_ENCODER_CAP_INTERNAL) != 0)
+			continue;
 
 		if (obs_get_encoder_type(encoder_id) != OBS_ENCODER_VIDEO)
 			continue;
@@ -196,7 +209,14 @@ void AlphaPackerDock::setupUI()
 		if (strcmp(encoder_id, "obs_x264") == 0)
 			continue;
 
+		// Filter out slow software encoders unsuitable for real-time recording
+		if (strcmp(encoder_id, "aom-av1") == 0 ||
+		    strcmp(encoder_id, "svt-av1") == 0)
+			continue;
+
 		const char *name = obs_encoder_get_display_name(encoder_id);
+		if (name && strstr(name, "Fallback"))
+			continue;
 		if (name)
 			encoderCombo->addItem(QString::fromUtf8(name), QString::fromUtf8(encoder_id));
 	}
@@ -225,7 +245,7 @@ void AlphaPackerDock::setupUI()
 	bitrateSpinBox = new QSpinBox();
 	bitrateSpinBox->setRange(1000, 100000);
 	bitrateSpinBox->setSingleStep(1000);
-	bitrateSpinBox->setValue(10000);
+	bitrateSpinBox->setValue(20000);
 	bitrateSpinBox->setSuffix(" Kbps");
 	bitrateLayout->addWidget(bitrateLabel);
 	bitrateLayout->addWidget(bitrateSpinBox, 1);
@@ -283,11 +303,56 @@ void AlphaPackerDock::setupUI()
 	timeLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 	timeLabel->setStyleSheet("font-family: monospace; font-size: 14px;");
 
+	healthIndicator = new QLabel();
+	healthIndicator->setFixedSize(16, 16);
+	healthIndicator->setStyleSheet("background-color: gray; border-radius: 8px;");
+
 	statusLayout->addWidget(recordingIndicator);
 	statusLayout->addWidget(statusLabel);
 	statusLayout->addStretch();
 	statusLayout->addWidget(timeLabel);
+	statusLayout->addWidget(healthIndicator);
 	mainLayout->addWidget(statusGroup);
+
+	// Stats group (collapsible)
+	statsGroup = new QGroupBox(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stats")));
+	statsGroup->setCheckable(true);
+	statsGroup->setChecked(true); // Expanded by default
+	QGridLayout *statsLayout = new QGridLayout(statsGroup);
+	statsLayout->setContentsMargins(8, 4, 8, 4);
+	statsLayout->setVerticalSpacing(2);
+
+	int row = 0;
+	statsLayout->addWidget(new QLabel(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stats.Frames"))), row, 0);
+	statsOutputFrames = new QLabel("-");
+	statsOutputFrames->setAlignment(Qt::AlignRight);
+	statsLayout->addWidget(statsOutputFrames, row, 1);
+	row++;
+
+	statsLayout->addWidget(new QLabel(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stats.Dropped"))), row, 0);
+	statsDroppedFrames = new QLabel("-");
+	statsDroppedFrames->setAlignment(Qt::AlignRight);
+	statsLayout->addWidget(statsDroppedFrames, row, 1);
+	row++;
+
+	statsLayout->addWidget(new QLabel(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stats.Skipped"))), row, 0);
+	statsSkippedFrames = new QLabel("-");
+	statsSkippedFrames->setAlignment(Qt::AlignRight);
+	statsLayout->addWidget(statsSkippedFrames, row, 1);
+	row++;
+
+	statsLayout->addWidget(new QLabel(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stats.FileSize"))), row, 0);
+	statsFileSize = new QLabel("-");
+	statsFileSize->setAlignment(Qt::AlignRight);
+	statsLayout->addWidget(statsFileSize, row, 1);
+	row++;
+
+	statsLayout->addWidget(new QLabel(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stats.Bitrate"))), row, 0);
+	statsBitrate = new QLabel("-");
+	statsBitrate->setAlignment(Qt::AlignRight);
+	statsLayout->addWidget(statsBitrate, row, 1);
+
+	mainLayout->addWidget(statsGroup);
 
 	// Record button
 	recordButton = new QPushButton(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.StartRecord")));
@@ -448,6 +513,46 @@ void AlphaPackerDock::onRecordButtonClicked()
 			return;
 		}
 
+		// Check encoder dimension limits before starting
+		obs_source_t *checkSource = obs_get_source_by_name(sourceName.toUtf8().constData());
+		if (checkSource) {
+			uint32_t srcW = obs_source_get_base_width(checkSource);
+			uint32_t srcH = obs_source_get_base_height(checkSource);
+			uint32_t packedH = srcH * 2;
+
+			// Apply same scale logic as recording
+			int scaleMode = outputScaleCombo->currentData().toInt();
+			uint32_t outW = srcW, outH = packedH;
+			if (scaleMode == 3) {
+				uint64_t px = (uint64_t)outW * outH;
+				if (px > 8000000) scaleMode = 2;
+				else if (px > 4000000) scaleMode = 1;
+				else scaleMode = 0;
+			}
+			if (scaleMode == 1) { outW = outW * 3 / 4; outH = outH * 3 / 4; }
+			else if (scaleMode == 2) { outW /= 2; outH /= 2; }
+
+			const char *fallback = alpha_packer_get_fallback_encoder(
+				encoderId.toUtf8().constData(), outW, outH);
+			if (fallback) {
+				QString msg = QString(obs_module_text("AlphaPacker.Dock.Error.EncoderLimit"))
+					.arg(outW).arg(outH)
+					.arg(QString::fromUtf8(obs_encoder_get_display_name(
+						encoderId.toUtf8().constData())))
+					.arg(QString::fromUtf8(obs_encoder_get_display_name(fallback)));
+				QMessageBox::StandardButton reply = QMessageBox::question(this,
+					QString::fromUtf8(obs_module_text("AlphaPacker.Dock.EncoderFallback")),
+					msg, QMessageBox::Yes | QMessageBox::No);
+				if (reply == QMessageBox::Yes) {
+					encoderId = QString::fromUtf8(fallback);
+				} else {
+					obs_source_release(checkSource);
+					return;
+				}
+			}
+			obs_source_release(checkSource);
+		}
+
 		alpha_packer_start_recording(
 			sourceName.toUtf8().constData(),
 			outputPath.toUtf8().constData(),
@@ -483,7 +588,17 @@ void AlphaPackerDock::setRecordingState(bool recording)
 		);
 		statusLabel->setText(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Recording")));
 		recordingIndicator->setStyleSheet("background-color: #dc3545; border-radius: 8px;");
+		healthIndicator->setStyleSheet("background-color: #28a745; border-radius: 8px;"); // green
 		updateTimer->start(100); // Update every 100ms
+
+		// Reset stats
+		lastBytes = 0;
+		lastBytesTime = 0;
+		statsOutputFrames->setText("-");
+		statsDroppedFrames->setText("-");
+		statsSkippedFrames->setText("-");
+		statsFileSize->setText("-");
+		statsBitrate->setText("-");
 
 		// Disable settings while recording
 		sourceCombo->setEnabled(false);
@@ -504,6 +619,7 @@ void AlphaPackerDock::setRecordingState(bool recording)
 		);
 		statusLabel->setText(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stopped")));
 		recordingIndicator->setStyleSheet("background-color: gray; border-radius: 8px;");
+		healthIndicator->setStyleSheet("background-color: gray; border-radius: 8px;"); // gray
 		updateTimer->stop();
 		timeLabel->setText("00:00:00");
 
@@ -537,6 +653,76 @@ void AlphaPackerDock::updateRecordTime()
 		.arg(hours, 2, 10, QChar('0'))
 		.arg(minutes, 2, 10, QChar('0'))
 		.arg(seconds, 2, 10, QChar('0')));
+
+	// Update stats every ~1 second to avoid flickering
+	uint64_t elapsed = ns;
+	bool shouldUpdateStats = (elapsed - lastBytesTime >= 1000000000ULL) || lastBytesTime == 0;
+
+	if (shouldUpdateStats) {
+		int dropped = alpha_packer_get_frames_dropped();
+		int outputTotal = alpha_packer_get_output_total_frames();
+		uint64_t totalBytes = alpha_packer_get_total_bytes();
+		uint32_t skipped = alpha_packer_get_skipped_frames();
+		uint32_t videoTotal = alpha_packer_get_video_total_frames();
+
+		// Output frames: outputTotal / videoTotal (percentage)
+		if (videoTotal > 0) {
+			double pct = (double)outputTotal / (double)videoTotal * 100.0;
+			statsOutputFrames->setText(QString("%1 / %2 (%3%)")
+				.arg(outputTotal)
+				.arg(videoTotal)
+				.arg(pct, 0, 'f', 1));
+		} else {
+			statsOutputFrames->setText("0 / 0");
+		}
+
+		// Dropped frames
+		statsDroppedFrames->setText(QString::number(dropped));
+
+		// Skipped frames
+		statsSkippedFrames->setText(QString::number(skipped));
+
+		// File size
+		if (totalBytes >= 1073741824ULL) {
+			statsFileSize->setText(QString("%1 GB")
+				.arg((double)totalBytes / 1073741824.0, 0, 'f', 2));
+		} else if (totalBytes >= 1048576ULL) {
+			statsFileSize->setText(QString("%1 MB")
+				.arg((double)totalBytes / 1048576.0, 0, 'f', 1));
+		} else if (totalBytes >= 1024ULL) {
+			statsFileSize->setText(QString("%1 KB")
+				.arg((double)totalBytes / 1024.0, 0, 'f', 1));
+		} else {
+			statsFileSize->setText(QString("%1 B").arg(totalBytes));
+		}
+
+		// Actual bitrate (calculated over ~1s window)
+		if (lastBytesTime > 0 && elapsed > lastBytesTime) {
+			double deltaSec = (double)(elapsed - lastBytesTime) / 1000000000.0;
+			if (deltaSec > 0.0) {
+				double bitsPerSec = (double)(totalBytes - lastBytes) * 8.0 / deltaSec;
+				double kbps = bitsPerSec / 1000.0;
+				if (kbps >= 1000.0)
+					statsBitrate->setText(QString("~%1 Mbps").arg(kbps / 1000.0, 0, 'f', 1));
+				else
+					statsBitrate->setText(QString("~%1 Kbps").arg((int)kbps));
+			}
+		}
+		lastBytes = totalBytes;
+		lastBytesTime = elapsed;
+
+		// Health indicator color
+		if (videoTotal > 0) {
+			double dropRate = (double)dropped / (double)videoTotal;
+			if (dropped == 0 && skipped == 0) {
+				healthIndicator->setStyleSheet("background-color: #28a745; border-radius: 8px;");
+			} else if (dropRate < 0.01 && skipped < 10) {
+				healthIndicator->setStyleSheet("background-color: #ffc107; border-radius: 8px;");
+			} else {
+				healthIndicator->setStyleSheet("background-color: #dc3545; border-radius: 8px;");
+			}
+		}
+	}
 
 	// Check if still recording (in case stopped externally)
 	if (!alpha_packer_is_recording()) {
