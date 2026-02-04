@@ -1039,17 +1039,19 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			uint64_t total_pixels = (uint64_t)out_width * out_height;
 
 			if (total_pixels > 8000000) {
-				/* 4K+ (>8M pixels): Use fastest settings to prevent frame drops */
-				obs_data_set_string(encoder_settings, "preset", "p1");
-				obs_data_set_string(encoder_settings, "tune", "ull"); /* ultra low latency */
-				obs_data_set_string(encoder_settings, "multipass", "disabled");
-				obs_data_set_bool(encoder_settings, "lookahead", false);
-				obs_data_set_bool(encoder_settings, "psycho_aq", false);
-				obs_data_set_bool(encoder_settings, "adaptive_quantization", false);
-				blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P1/ULL preset",
+				/* 4K+ (>8M pixels): Balance quality and performance
+				 * RTX 40 series NVENC is powerful enough for higher quality settings */
+				obs_data_set_string(encoder_settings, "preset", "p4"); /* balanced preset */
+				obs_data_set_string(encoder_settings, "tune", "ll");   /* low latency (not ull) */
+				obs_data_set_string(encoder_settings, "multipass", "qres"); /* 1/4 res preanalysis */
+				obs_data_set_bool(encoder_settings, "lookahead", true);
+				obs_data_set_int(encoder_settings, "lookahead_count", 8); /* 8 frames lookahead */
+				obs_data_set_bool(encoder_settings, "psycho_aq", true);   /* reduce blocking artifacts */
+				obs_data_set_bool(encoder_settings, "adaptive_quantization", true);
+				blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P4/LL with quality optimizations",
 				     out_width, out_height);
 			} else {
-				/* Lower resolution: balanced settings */
+				/* Lower resolution: same balanced settings */
 				obs_data_set_string(encoder_settings, "preset", "p4");
 				obs_data_set_string(encoder_settings, "tune", "ll"); /* low latency */
 			}
