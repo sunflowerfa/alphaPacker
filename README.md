@@ -62,14 +62,14 @@ Download `obs-alpha-packer-macos.zip` from [Releases](https://github.com/sunflow
 ## How It Works
 
 ```
-Original (1920x1080)              Packed (1920x2160)
-┌─────────────────┐              ┌─────────────────┐
-│                 │              │   RGB Color     │
-│   RGBA Frame    │      →       │   (Top Half)    │
-│                 │              ├─────────────────┤
-└─────────────────┘              │   Alpha Gray    │
-                                 │   (Bottom Half) │
-                                 └─────────────────┘
+Original (1920x1080)       Packed (1920x2160)
+┌───────────────────┐     ┌───────────────────┐
+│                   │     │   RGB Color       │
+│   RGBA Frame      │ --> │   (Top Half)      │
+│                   │     ├───────────────────┤
+└───────────────────┘     │   Alpha Gray      │
+                          │   (Bottom Half)   │
+                          └───────────────────┘
 ```
 
 The Alpha channel is stored as a grayscale image in the bottom half (white=opaque, black=transparent). Restore transparency in post-production using track mattes.
