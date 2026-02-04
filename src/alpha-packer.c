@@ -1039,19 +1039,17 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			uint64_t total_pixels = (uint64_t)out_width * out_height;
 
 			if (total_pixels > 8000000) {
-				/* 4K+ (>8M pixels): Balance quality and performance
-				 * RTX 40 series NVENC is powerful enough for higher quality settings */
-				obs_data_set_string(encoder_settings, "preset", "p4"); /* balanced preset */
-				obs_data_set_string(encoder_settings, "tune", "ll");   /* low latency (not ull) */
-				obs_data_set_string(encoder_settings, "multipass", "qres"); /* 1/4 res preanalysis */
-				obs_data_set_bool(encoder_settings, "lookahead", true);
-				obs_data_set_int(encoder_settings, "lookahead_count", 8); /* 8 frames lookahead */
-				obs_data_set_bool(encoder_settings, "psycho_aq", true);   /* reduce blocking artifacts */
-				obs_data_set_bool(encoder_settings, "adaptive_quantization", true);
-				blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P4/LL with quality optimizations",
+				/* 4K+ (>8M pixels): Use fastest settings to prevent frame drops */
+				obs_data_set_string(encoder_settings, "preset", "p1");
+				obs_data_set_string(encoder_settings, "tune", "ull"); /* ultra low latency */
+				obs_data_set_string(encoder_settings, "multipass", "disabled");
+				obs_data_set_bool(encoder_settings, "lookahead", false);
+				obs_data_set_bool(encoder_settings, "psycho_aq", false);
+				obs_data_set_bool(encoder_settings, "adaptive_quantization", false);
+				blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P1/ULL preset",
 				     out_width, out_height);
 			} else {
-				/* Lower resolution: same balanced settings */
+				/* Lower resolution: balanced settings */
 				obs_data_set_string(encoder_settings, "preset", "p4");
 				obs_data_set_string(encoder_settings, "tune", "ll"); /* low latency */
 			}
@@ -1085,29 +1083,21 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		uint64_t total_pixels = (uint64_t)out_width * out_height;
 
 		if (total_pixels > 8000000) {
-			/* 4K+ (>8M pixels): Balance quality and performance
-			 * Modern CPUs (i7-14700KF) can handle superfast at 4K 60fps */
+			/* 4K+ (>8M pixels): Use ultrafast with zero latency */
+			obs_data_set_string(encoder_settings, "preset", "ultrafast");
+			obs_data_set_string(encoder_settings, "tune", "zerolatency");
+			/* Disable features that cause encoding lag */
+			obs_data_set_string(encoder_settings, "x264opts",
+				"bframes=0:ref=1:rc-lookahead=0:sync-lookahead=0:me=dia:subme=0:trellis=0");
+			blog(LOG_WARNING, "[alpha_packer] High resolution %ux%u with x264: using ultrafast preset. "
+			                  "Consider using NVENC/HEVC for better performance.", out_width, out_height);
+		} else if (total_pixels > 4000000) {
+			/* 2K-4K: Use superfast */
 			obs_data_set_string(encoder_settings, "preset", "superfast");
 			obs_data_set_string(encoder_settings, "tune", "zerolatency");
-			/* Quality optimizations that don't significantly impact performance:
-			 * - aq-mode=3: variance AQ, reduces blocking in flat areas
-			 * - ref=2: slightly better compression
-			 * - deblock enabled (default): reduces blocking artifacts */
-			obs_data_set_string(encoder_settings, "x264opts",
-				"bframes=0:ref=2:aq-mode=3:rc-lookahead=0");
-			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u with x264: using superfast preset with quality opts",
-			               out_width, out_height);
-		} else if (total_pixels > 4000000) {
-			/* 2K-4K: Use veryfast with quality options */
-			obs_data_set_string(encoder_settings, "preset", "veryfast");
-			obs_data_set_string(encoder_settings, "tune", "zerolatency");
-			obs_data_set_string(encoder_settings, "x264opts",
-				"bframes=0:ref=3:aq-mode=3");
 		} else {
-			/* 1080p and below: Use fast preset for better quality */
-			obs_data_set_string(encoder_settings, "preset", "fast");
-			obs_data_set_string(encoder_settings, "x264opts",
-				"ref=4:aq-mode=3:deblock=1,1");
+			/* Lower resolution: veryfast is acceptable */
+			obs_data_set_string(encoder_settings, "preset", "veryfast");
 		}
 	}
 
