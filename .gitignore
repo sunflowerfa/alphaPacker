@@ -47,7 +47,3 @@ Makefile
 # Installer generated files
 installer/files/
 installer/output/
-
-# Installer generated files
-installer/files/
-installer/output/
