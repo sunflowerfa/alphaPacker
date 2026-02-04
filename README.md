@@ -89,8 +89,8 @@ Menu → **View** → **Alpha Packer**
 | **Target Source** | Select the transparent source to record (e.g., Spout, Browser Source) |
 | **Output Directory** | File save location |
 | **Encoder** | Recommended: NVENC HEVC or x264 |
-| **Rate Control** | Recommended: CQP |
-| **CQP Value** | 15-20 (lower = higher quality) |
+| **Rate Control** | Recommended: CBR |
+| **Bitrate** | Default 20,000 Kbps, adjust by resolution (see table below) |
 
 ### 3. Start Recording
 
@@ -122,11 +122,100 @@ When packed 8K height exceeds NVENC limit (8192):
 
 ## Recommended Settings
 
-| Use Case | Encoder | Rate Control | Value | Notes |
-|----------|---------|--------------|-------|-------|
-| **High Quality** | NVENC HEVC | CQP | 15-18 | Recommended, hardware accelerated |
-| **Compatibility** | x264 | CQP | 18-22 | Software encoding, high CPU usage |
-| **Small File** | NVENC H.264 | CBR | 10-20 Mbps | Smaller file size |
+**Default bitrate: 20,000 Kbps (20 Mbps)**, sufficient for most scenarios.
+
+| Source Resolution | Packed Resolution | Recommended Bitrate (CBR) | Est. File Size (per min) |
+|-------------------|-------------------|---------------------------|--------------------------|
+| 720p (1280×720) | 1280×1440 | 8,000 - 12,000 Kbps | ~60 - 90 MB |
+| 1080p (1920×1080) | 1920×2160 | 15,000 - 20,000 Kbps | ~110 - 150 MB |
+| 2K (2560×1440) | 2560×2880 | 20,000 - 25,000 Kbps | ~150 - 190 MB |
+| 4K (3840×2160) | 3840×4320 | 20,000 - 30,000 Kbps | ~150 - 225 MB |
+
+> **Tip**: The bottom half of the packed frame is a grayscale Alpha map, which contains far less information than the color portion. So the bitrate does not need to double. 20,000 Kbps is sufficient for most resolutions. Insufficient bitrate may cause blocking artifacts on Alpha edges.
+
+| Use Case | Encoder | Rate Control | Bitrate | Notes |
+|----------|---------|--------------|---------|-------|
+| **Recommended** | NVENC HEVC | CBR | 20,000 Kbps | Hardware accelerated, HEVC is more efficient |
+| **Compatibility** | x264 | CBR | 20,000 Kbps | Software encoding, high CPU usage, best compatibility |
+| **Small File** | NVENC H.264 | CBR | 10,000 - 15,000 Kbps | Smaller file size, suitable for simple scenes |
+
+---
+
+## Supported Encoders
+
+### NVIDIA (NVENC)
+
+| Encoder ID | Format | Requirements | Performance | Quality | Notes |
+|------------|--------|--------------|-------------|---------|-------|
+| `obs_nvenc_h264_tex` | H.264 | GTX 600+ | ★★★★★ | ★★★ | Best compatibility |
+| `jim_nvenc` | H.264 | GTX 600+ | ★★★★★ | ★★★ | Legacy NVENC |
+| `obs_nvenc_hevc_tex` | HEVC | GTX 900+ | ★★★★★ | ★★★★ | Recommended for high-res |
+| `obs_nvenc_av1_tex` | AV1 | RTX 4000+ | ★★★★★ | ★★★★★ | Best quality |
+
+**Plugin Settings**: 4K+: `preset=p1, tune=ull` | Lower res: `preset=p4, tune=ll`
+
+### AMD (AMF)
+
+| Encoder ID | Format | Requirements | Performance | Quality | Notes |
+|------------|--------|--------------|-------------|---------|-------|
+| `h264_texture_amf` | H.264 | RX 400+ | ★★★★ | ★★★ | VCN encoding |
+| `h265_texture_amf` | HEVC | RX 400+ | ★★★★ | ★★★★ | Recommended for high-res |
+| `av1_texture_amf` | AV1 | RX 7000+ | ★★★★★ | ★★★★★ | VCN 4.0 |
+
+**Plugin Settings**: 4K+: `preset=speed, usage=ultralowlatency` | Lower res: `preset=balanced, usage=lowlatency`
+
+### Intel (QSV)
+
+| Encoder ID | Format | Requirements | Performance | Quality | Notes |
+|------------|--------|--------------|-------------|---------|-------|
+| `obs_qsv11` | H.264 | 6th Gen+ iGPU | ★★★★ | ★★★ | Most common |
+| `obs_qsv11_hevc` | HEVC | 6th Gen+ iGPU | ★★★★ | ★★★★ | Recommended for high-res |
+| `obs_qsv11_av1` | AV1 | Arc dGPU | ★★★★★ | ★★★★★ | Arc exclusive |
+
+**Plugin Settings**: 4K+: `target_usage=7, lookahead=false` | Lower res: `target_usage=4`
+
+### Apple (VideoToolbox)
+
+| Encoder ID | Format | Requirements | Performance | Quality | Notes |
+|------------|--------|--------------|-------------|---------|-------|
+| `com.apple.videotoolbox.videoencoder.ave.avc` | H.264 | Apple Silicon/Intel Mac | ★★★★ | ★★★ | Max height 2304 |
+| `com.apple.videotoolbox.videoencoder.ave.hevc` | HEVC | Apple Silicon/Intel Mac | ★★★★★ | ★★★★ | Recommended |
+| `com.apple.videotoolbox.videoencoder.prores` | ProRes | Apple Silicon | ★★★★★ | ★★★★★ | Highest quality |
+
+### Software (CPU)
+
+| Encoder ID | Format | Requirements | Performance | Quality | Notes |
+|------------|--------|--------------|-------------|---------|-------|
+| `obs_x264` | H.264 | Any CPU | ★★ | ★★★★ | Universal fallback |
+
+**Plugin Settings**: 4K+: `preset=ultrafast, tune=zerolatency` | 2K-4K: `preset=superfast` | Lower res: `preset=veryfast`
+
+### Performance Comparison
+
+| Encoder | 1080p 60fps | 4K 60fps | CPU Usage | GPU Usage |
+|---------|-------------|----------|-----------|-----------|
+| NVENC H.264 | ✅ Smooth | ✅ Smooth | <5% | 10-20% |
+| NVENC HEVC | ✅ Smooth | ✅ Smooth | <5% | 10-25% |
+| NVENC AV1 | ✅ Smooth | ✅ Smooth | <5% | 15-30% |
+| AMF H.264 | ✅ Smooth | ✅ Smooth | <5% | 15-25% |
+| AMF HEVC | ✅ Smooth | ✅ Smooth | <5% | 15-30% |
+| QSV H.264 | ✅ Smooth | ⚠️ May lag | <5% | iGPU |
+| QSV HEVC | ✅ Smooth | ✅ Smooth | <5% | iGPU |
+| x264 | ⚠️ May lag | ❌ Not recommended | 60-100% | 0% |
+
+### Encoder Recommendations
+
+| GPU Type | 1080p | 4K | Best Choice |
+|----------|-------|-----|-------------|
+| NVIDIA RTX 40 | NVENC H.264 | NVENC AV1 | ⭐ AV1 |
+| NVIDIA RTX 30/20 | NVENC H.264 | NVENC HEVC | HEVC |
+| NVIDIA GTX | NVENC H.264 | NVENC HEVC | HEVC |
+| AMD RX 7000 | AMF H.264 | AMF AV1 | ⭐ AV1 |
+| AMD RX 6000/5000 | AMF H.264 | AMF HEVC | HEVC |
+| Intel Arc | QSV H.264 | QSV AV1 | ⭐ AV1 |
+| Intel iGPU | QSV H.264 | QSV HEVC | HEVC |
+| Apple Silicon | VT H.264 | VT HEVC | HEVC |
+| No dGPU | x264 | ❌ | Reduce resolution |
 
 ---
 

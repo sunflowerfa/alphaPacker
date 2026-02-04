@@ -225,7 +225,7 @@ void AlphaPackerDock::setupUI()
 	bitrateSpinBox = new QSpinBox();
 	bitrateSpinBox->setRange(1000, 100000);
 	bitrateSpinBox->setSingleStep(1000);
-	bitrateSpinBox->setValue(10000);
+	bitrateSpinBox->setValue(20000);
 	bitrateSpinBox->setSuffix(" Kbps");
 	bitrateLayout->addWidget(bitrateLabel);
 	bitrateLayout->addWidget(bitrateSpinBox, 1);

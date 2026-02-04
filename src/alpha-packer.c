@@ -645,6 +645,22 @@ static bool is_windows_hw_encoder(const char *encoder_id)
 	       strstr(encoder_id, "jim_nvenc") != NULL;
 }
 
+/* Helper: Check if encoder is AMD AMF encoder */
+static bool is_amf_encoder(const char *encoder_id)
+{
+	if (!encoder_id)
+		return false;
+	return strstr(encoder_id, "amf") != NULL;
+}
+
+/* Helper: Check if encoder is Intel QSV encoder */
+static bool is_qsv_encoder(const char *encoder_id)
+{
+	if (!encoder_id)
+		return false;
+	return strstr(encoder_id, "qsv") != NULL;
+}
+
 /* Helper: Check if encoder is VideoToolbox hardware encoder */
 static bool is_videotoolbox_encoder(const char *encoder_id)
 {
@@ -723,10 +739,16 @@ static const char *get_windows_hevc_fallback_encoder(void)
 	/* Try QSV HEVC */
 	if (obs_get_encoder_caps("obs_qsv11_hevc"))
 		return "obs_qsv11_hevc";
+	/* Try QSV AV1 (Arc GPUs) */
+	if (obs_get_encoder_caps("obs_qsv11_av1"))
+		return "obs_qsv11_av1";
 	/* Try AMF HEVC */
 	if (obs_get_encoder_caps("h265_texture_amf"))
 		return "h265_texture_amf";
-	/* No hardware HEVC available */
+	/* Try AMF AV1 (RX 7000 series) */
+	if (obs_get_encoder_caps("av1_texture_amf"))
+		return "av1_texture_amf";
+	/* No hardware HEVC/AV1 available */
 	return NULL;
 }
 
@@ -1011,10 +1033,55 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
 			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
 		}
-	} else if (is_windows_hw_encoder(encoder_id)) {
-		/* Windows hardware encoder settings (NVENC, QSV, AMF) */
+	} else if (is_amf_encoder(encoder_id)) {
+		/* AMD AMF hardware encoder settings */
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+
 		if (src->rate_control == 2) {
-			/* CQ mode for NVENC */
+			/* CQP mode for AMF */
+			obs_data_set_int(encoder_settings, "cqp", src->cqp);
+			obs_data_set_string(encoder_settings, "rate_control", "CQP");
+		} else if (src->rate_control == 1) {
+			/* VBR mode - use VBR_LAT for lower latency */
+			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
+			obs_data_set_string(encoder_settings, "rate_control", "VBR_LAT");
+		} else {
+			/* CBR mode */
+			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
+			obs_data_set_string(encoder_settings, "rate_control", "CBR");
+		}
+
+		/* AMF profile and basic settings */
+		obs_data_set_string(encoder_settings, "profile", "main");
+		obs_data_set_int(encoder_settings, "bf", 0);  /* Disable B-frames */
+		obs_data_set_int(encoder_settings, "keyint_sec", 2);
+
+		/* AMF quality/speed presets based on resolution */
+		if (total_pixels > 8000000) {
+			/* 4K+ (>8M pixels): Maximum speed */
+			obs_data_set_string(encoder_settings, "preset", "speed");
+			obs_data_set_string(encoder_settings, "usage", "ultralowlatency");
+			obs_data_set_bool(encoder_settings, "vbaq", false);  /* Disable VBAQ for speed */
+			obs_data_set_bool(encoder_settings, "enforce_hrd", false);
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using AMF speed/ULL preset",
+			     out_width, out_height);
+		} else {
+			/* Lower resolution: balanced settings */
+			obs_data_set_string(encoder_settings, "preset", "balanced");
+			obs_data_set_string(encoder_settings, "usage", "lowlatency");
+		}
+
+		/* For high resolution, increase bitrate limit */
+		if (total_pixels > 1920 * 1080 * 2) {
+			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
+			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
+		}
+	} else if (is_qsv_encoder(encoder_id)) {
+		/* Intel QSV hardware encoder settings */
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+		if (src->rate_control == 2) {
+			/* CQP mode for QSV */
 			obs_data_set_int(encoder_settings, "cqp", src->cqp);
 			obs_data_set_string(encoder_settings, "rate_control", "CQP");
 		} else if (src->rate_control == 1) {
@@ -1027,36 +1094,70 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			obs_data_set_string(encoder_settings, "rate_control", "CBR");
 		}
 
-		/* Set profile for better compatibility */
+		/* QSV profile and basic settings */
 		obs_data_set_string(encoder_settings, "profile", "main");
-
-		/* Reduce B-frames for lower latency */
-		obs_data_set_int(encoder_settings, "bf", 0);
+		obs_data_set_int(encoder_settings, "bf", 0);  /* Disable B-frames */
 		obs_data_set_int(encoder_settings, "keyint_sec", 2);
 
-		/* NVENC specific optimizations for high resolution encoding */
-		if (strstr(encoder_id, "nvenc") != NULL) {
-			uint64_t total_pixels = (uint64_t)out_width * out_height;
-
-			if (total_pixels > 8000000) {
-				/* 4K+ (>8M pixels): Use fastest settings to prevent frame drops */
-				obs_data_set_string(encoder_settings, "preset", "p1");
-				obs_data_set_string(encoder_settings, "tune", "ull"); /* ultra low latency */
-				obs_data_set_string(encoder_settings, "multipass", "disabled");
-				obs_data_set_bool(encoder_settings, "lookahead", false);
-				obs_data_set_bool(encoder_settings, "psycho_aq", false);
-				obs_data_set_bool(encoder_settings, "adaptive_quantization", false);
-				blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P1/ULL preset",
-				     out_width, out_height);
-			} else {
-				/* Lower resolution: balanced settings */
-				obs_data_set_string(encoder_settings, "preset", "p4");
-				obs_data_set_string(encoder_settings, "tune", "ll"); /* low latency */
-			}
+		/* QSV target usage (1=quality, 7=speed) */
+		if (total_pixels > 8000000) {
+			/* 4K+ (>8M pixels): Maximum speed */
+			obs_data_set_int(encoder_settings, "target_usage", 7);
+			obs_data_set_bool(encoder_settings, "lookahead", false);
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using QSV speed preset (TU7)",
+			     out_width, out_height);
+		} else {
+			/* Lower resolution: balanced */
+			obs_data_set_int(encoder_settings, "target_usage", 4);
 		}
 
 		/* For high resolution, increase bitrate limit */
-		if (out_width * out_height > 1920 * 1080 * 2) {
+		if (total_pixels > 1920 * 1080 * 2) {
+			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
+			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
+		}
+	} else if (strstr(encoder_id, "nvenc") != NULL) {
+		/* NVIDIA NVENC hardware encoder settings */
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+		if (src->rate_control == 2) {
+			/* CQP mode for NVENC */
+			obs_data_set_int(encoder_settings, "cqp", src->cqp);
+			obs_data_set_string(encoder_settings, "rate_control", "CQP");
+		} else if (src->rate_control == 1) {
+			/* VBR mode */
+			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
+			obs_data_set_string(encoder_settings, "rate_control", "VBR");
+		} else {
+			/* CBR mode */
+			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
+			obs_data_set_string(encoder_settings, "rate_control", "CBR");
+		}
+
+		/* NVENC profile and basic settings */
+		obs_data_set_string(encoder_settings, "profile", "main");
+		obs_data_set_int(encoder_settings, "bf", 0);  /* Disable B-frames */
+		obs_data_set_int(encoder_settings, "keyint_sec", 2);
+
+		/* NVENC specific optimizations based on resolution */
+		if (total_pixels > 8000000) {
+			/* 4K+ (>8M pixels): Use fastest settings to prevent frame drops */
+			obs_data_set_string(encoder_settings, "preset", "p1");
+			obs_data_set_string(encoder_settings, "tune", "ull"); /* ultra low latency */
+			obs_data_set_string(encoder_settings, "multipass", "disabled");
+			obs_data_set_bool(encoder_settings, "lookahead", false);
+			obs_data_set_bool(encoder_settings, "psycho_aq", false);
+			obs_data_set_bool(encoder_settings, "adaptive_quantization", false);
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P1/ULL preset",
+			     out_width, out_height);
+		} else {
+			/* Lower resolution: balanced settings */
+			obs_data_set_string(encoder_settings, "preset", "p4");
+			obs_data_set_string(encoder_settings, "tune", "ll"); /* low latency */
+		}
+
+		/* For high resolution, increase bitrate limit */
+		if (total_pixels > 1920 * 1080 * 2) {
 			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
 			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
 		}
@@ -1274,7 +1375,7 @@ static void alpha_source_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, S_SOURCE, "");
 	obs_data_set_default_string(settings, S_ENCODER, "obs_x264");
-	obs_data_set_default_int(settings, S_BITRATE, 10000);
+	obs_data_set_default_int(settings, S_BITRATE, 20000);
 	obs_data_set_default_int(settings, S_CQP, 18);
 	obs_data_set_default_int(settings, S_RATE_CONTROL, 2); /* CQP by default */
 }
