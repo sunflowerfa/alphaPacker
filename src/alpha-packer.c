@@ -326,8 +326,7 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	UNUSED_PARAMETER(effect);
 
 	if (!g_recording_instance || !g_recording_instance->target_source) {
-		blog(LOG_DEBUG, "[alpha_packer] proxy_source_render: no recording instance or target source");
-		return;
+		return;  /* Remove verbose debug logging for performance */
 	}
 
 	struct alpha_packer_source_data *src = g_recording_instance;
@@ -336,7 +335,6 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	uint32_t base_height = obs_source_get_base_height(src->target_source);
 
 	if (base_width == 0 || base_height == 0) {
-		blog(LOG_DEBUG, "[alpha_packer] proxy_source_render: target source has zero dimensions");
 		return;
 	}
 
@@ -348,7 +346,6 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	gs_texrender_reset(src->texrender);
 
 	if (!gs_texrender_begin(src->texrender, base_width, base_height)) {
-		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: gs_texrender_begin failed");
 		return;
 	}
 
@@ -368,14 +365,12 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 
 	gs_texture_t *tex = gs_texrender_get_texture(src->texrender);
 	if (!tex) {
-		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: failed to get texture from texrender");
 		return;
 	}
 
 	/* Render packed output using alpha packer effect */
 	gs_effect_t *eff = src->effect;
 	if (!eff) {
-		blog(LOG_WARNING, "[alpha_packer] proxy_source_render: effect is NULL");
 		return;
 	}
 
@@ -900,20 +895,25 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 	view_ovi.output_width = out_width;
 	view_ovi.output_height = out_height;
 
+	/* Enable GPU conversion for hardware encoder compatibility
+	 * This allows NVENC/QSV/AMF to receive NV12 textures directly */
+	view_ovi.gpu_conversion = true;
+
 	/* Determine output frame rate based on fps_mode setting
-	 * 0=Auto (reduce fps for high resolution)
+	 * 0=Auto (reduce fps for high resolution with software encoder only)
 	 * 1=30fps (force 30fps)
-	 * 2=60fps (use source fps, may cause frame drops at high resolution) */
+	 * 2=60fps (use source fps) */
 	int fps_mode = src->fps_mode;
+	bool is_hw_enc = is_windows_hw_encoder(encoder_id) || is_videotoolbox_encoder(encoder_id);
+
 	if (fps_mode == 0) {
-		/* Auto mode: reduce frame rate for high resolution to prevent encoding lag
-		 * VideoToolbox requires CPU frame transfer which is slow at high resolution
-		 * Threshold: ~8M pixels (roughly 4K) at 60fps is the limit */
+		/* Auto mode: only reduce frame rate for software encoders at high resolution
+		 * Hardware encoders (NVENC) can handle 4K 60fps with proper settings */
 		uint64_t total_pixels = (uint64_t)out_width * out_height;
-		if (total_pixels > 8000000 && ovi.fps_num > 30) {
+		if (!is_hw_enc && total_pixels > 8000000 && ovi.fps_num > 30) {
 			view_ovi.fps_num = 30;
 			view_ovi.fps_den = 1;
-			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u detected, "
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u with software encoder, "
 			               "auto-reducing encoding fps to 30",
 			               out_width, out_height);
 		}
@@ -923,7 +923,7 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		view_ovi.fps_den = 1;
 		blog(LOG_INFO, "[alpha_packer] FPS mode set to 30fps");
 	}
-	/* fps_mode == 2: keep source fps (may cause frame drops) */
+	/* fps_mode == 2: keep source fps */
 
 	/* Add view to OBS rendering loop - this creates a video_t */
 	src->view_video = obs_view_add2(src->record_view, &view_ovi);
@@ -1030,10 +1030,25 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		obs_data_set_int(encoder_settings, "bf", 0);
 		obs_data_set_int(encoder_settings, "keyint_sec", 2);
 
-		/* NVENC specific: use P4 preset for balanced speed/quality */
+		/* NVENC specific optimizations for high resolution encoding */
 		if (strstr(encoder_id, "nvenc") != NULL) {
-			obs_data_set_string(encoder_settings, "preset", "p4");
-			obs_data_set_string(encoder_settings, "tune", "ll"); /* low latency */
+			uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+			if (total_pixels > 8000000) {
+				/* 4K+ (>8M pixels): Use fastest settings to prevent frame drops */
+				obs_data_set_string(encoder_settings, "preset", "p1");
+				obs_data_set_string(encoder_settings, "tune", "ull"); /* ultra low latency */
+				obs_data_set_string(encoder_settings, "multipass", "disabled");
+				obs_data_set_bool(encoder_settings, "lookahead", false);
+				obs_data_set_bool(encoder_settings, "psycho_aq", false);
+				obs_data_set_bool(encoder_settings, "adaptive_quantization", false);
+				blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P1/ULL preset",
+				     out_width, out_height);
+			} else {
+				/* Lower resolution: balanced settings */
+				obs_data_set_string(encoder_settings, "preset", "p4");
+				obs_data_set_string(encoder_settings, "tune", "ll"); /* low latency */
+			}
 		}
 
 		/* For high resolution, increase bitrate limit */
@@ -1060,8 +1075,24 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 			obs_data_set_string(encoder_settings, "rate_control", "CBR");
 		}
 
-		/* For high resolution, use faster preset to reduce encoding lag */
-		if (out_width * out_height > 1920 * 1080 * 2) {
+		/* x264 optimization based on resolution */
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+		if (total_pixels > 8000000) {
+			/* 4K+ (>8M pixels): Use ultrafast with zero latency */
+			obs_data_set_string(encoder_settings, "preset", "ultrafast");
+			obs_data_set_string(encoder_settings, "tune", "zerolatency");
+			/* Disable features that cause encoding lag */
+			obs_data_set_string(encoder_settings, "x264opts",
+				"bframes=0:ref=1:rc-lookahead=0:sync-lookahead=0:me=dia:subme=0:trellis=0");
+			blog(LOG_WARNING, "[alpha_packer] High resolution %ux%u with x264: using ultrafast preset. "
+			                  "Consider using NVENC/HEVC for better performance.", out_width, out_height);
+		} else if (total_pixels > 4000000) {
+			/* 2K-4K: Use superfast */
+			obs_data_set_string(encoder_settings, "preset", "superfast");
+			obs_data_set_string(encoder_settings, "tune", "zerolatency");
+		} else {
+			/* Lower resolution: veryfast is acceptable */
 			obs_data_set_string(encoder_settings, "preset", "veryfast");
 		}
 	}
