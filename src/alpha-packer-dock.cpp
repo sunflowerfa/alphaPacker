@@ -602,69 +602,73 @@ void AlphaPackerDock::updateRecordTime()
 		.arg(minutes, 2, 10, QChar('0'))
 		.arg(seconds, 2, 10, QChar('0')));
 
-	// Update stats
-	int dropped = alpha_packer_get_frames_dropped();
-	int outputTotal = alpha_packer_get_output_total_frames();
-	uint64_t totalBytes = alpha_packer_get_total_bytes();
-	uint32_t skipped = alpha_packer_get_skipped_frames();
-	uint32_t videoTotal = alpha_packer_get_video_total_frames();
+	// Update stats every ~1 second to avoid flickering
+	uint64_t elapsed = ns;
+	bool shouldUpdateStats = (elapsed - lastBytesTime >= 1000000000ULL) || lastBytesTime == 0;
 
-	// Output frames: outputTotal / videoTotal (percentage)
-	if (videoTotal > 0) {
-		double pct = (double)outputTotal / (double)videoTotal * 100.0;
-		statsOutputFrames->setText(QString("%1 / %2 (%3%)")
-			.arg(outputTotal)
-			.arg(videoTotal)
-			.arg(pct, 0, 'f', 1));
-	} else {
-		statsOutputFrames->setText("0 / 0");
-	}
+	if (shouldUpdateStats) {
+		int dropped = alpha_packer_get_frames_dropped();
+		int outputTotal = alpha_packer_get_output_total_frames();
+		uint64_t totalBytes = alpha_packer_get_total_bytes();
+		uint32_t skipped = alpha_packer_get_skipped_frames();
+		uint32_t videoTotal = alpha_packer_get_video_total_frames();
 
-	// Dropped frames
-	statsDroppedFrames->setText(QString::number(dropped));
-
-	// Skipped frames
-	statsSkippedFrames->setText(QString::number(skipped));
-
-	// File size
-	if (totalBytes >= 1073741824ULL) {
-		statsFileSize->setText(QString("%1 GB")
-			.arg((double)totalBytes / 1073741824.0, 0, 'f', 2));
-	} else if (totalBytes >= 1048576ULL) {
-		statsFileSize->setText(QString("%1 MB")
-			.arg((double)totalBytes / 1048576.0, 0, 'f', 1));
-	} else if (totalBytes >= 1024ULL) {
-		statsFileSize->setText(QString("%1 KB")
-			.arg((double)totalBytes / 1024.0, 0, 'f', 1));
-	} else {
-		statsFileSize->setText(QString("%1 B").arg(totalBytes));
-	}
-
-	// Actual bitrate (calculated from byte delta)
-	uint64_t now = ns; // use recording elapsed time
-	if (lastBytesTime > 0 && now > lastBytesTime) {
-		double deltaSec = (double)(now - lastBytesTime) / 1000000000.0;
-		if (deltaSec > 0.0) {
-			double bitsPerSec = (double)(totalBytes - lastBytes) * 8.0 / deltaSec;
-			double kbps = bitsPerSec / 1000.0;
-			if (kbps >= 1000.0)
-				statsBitrate->setText(QString("~%1 Mbps").arg(kbps / 1000.0, 0, 'f', 1));
-			else
-				statsBitrate->setText(QString("~%1 Kbps").arg((int)kbps));
-		}
-	}
-	lastBytes = totalBytes;
-	lastBytesTime = now;
-
-	// Health indicator color
-	if (videoTotal > 0) {
-		double dropRate = (double)dropped / (double)videoTotal;
-		if (dropped == 0 && skipped == 0) {
-			healthIndicator->setStyleSheet("background-color: #28a745; border-radius: 8px;"); // green
-		} else if (dropRate < 0.01 && skipped < 10) {
-			healthIndicator->setStyleSheet("background-color: #ffc107; border-radius: 8px;"); // yellow
+		// Output frames: outputTotal / videoTotal (percentage)
+		if (videoTotal > 0) {
+			double pct = (double)outputTotal / (double)videoTotal * 100.0;
+			statsOutputFrames->setText(QString("%1 / %2 (%3%)")
+				.arg(outputTotal)
+				.arg(videoTotal)
+				.arg(pct, 0, 'f', 1));
 		} else {
-			healthIndicator->setStyleSheet("background-color: #dc3545; border-radius: 8px;"); // red
+			statsOutputFrames->setText("0 / 0");
+		}
+
+		// Dropped frames
+		statsDroppedFrames->setText(QString::number(dropped));
+
+		// Skipped frames
+		statsSkippedFrames->setText(QString::number(skipped));
+
+		// File size
+		if (totalBytes >= 1073741824ULL) {
+			statsFileSize->setText(QString("%1 GB")
+				.arg((double)totalBytes / 1073741824.0, 0, 'f', 2));
+		} else if (totalBytes >= 1048576ULL) {
+			statsFileSize->setText(QString("%1 MB")
+				.arg((double)totalBytes / 1048576.0, 0, 'f', 1));
+		} else if (totalBytes >= 1024ULL) {
+			statsFileSize->setText(QString("%1 KB")
+				.arg((double)totalBytes / 1024.0, 0, 'f', 1));
+		} else {
+			statsFileSize->setText(QString("%1 B").arg(totalBytes));
+		}
+
+		// Actual bitrate (calculated over ~1s window)
+		if (lastBytesTime > 0 && elapsed > lastBytesTime) {
+			double deltaSec = (double)(elapsed - lastBytesTime) / 1000000000.0;
+			if (deltaSec > 0.0) {
+				double bitsPerSec = (double)(totalBytes - lastBytes) * 8.0 / deltaSec;
+				double kbps = bitsPerSec / 1000.0;
+				if (kbps >= 1000.0)
+					statsBitrate->setText(QString("~%1 Mbps").arg(kbps / 1000.0, 0, 'f', 1));
+				else
+					statsBitrate->setText(QString("~%1 Kbps").arg((int)kbps));
+			}
+		}
+		lastBytes = totalBytes;
+		lastBytesTime = elapsed;
+
+		// Health indicator color
+		if (videoTotal > 0) {
+			double dropRate = (double)dropped / (double)videoTotal;
+			if (dropped == 0 && skipped == 0) {
+				healthIndicator->setStyleSheet("background-color: #28a745; border-radius: 8px;");
+			} else if (dropRate < 0.01 && skipped < 10) {
+				healthIndicator->setStyleSheet("background-color: #ffc107; border-radius: 8px;");
+			} else {
+				healthIndicator->setStyleSheet("background-color: #dc3545; border-radius: 8px;");
+			}
 		}
 	}
 
