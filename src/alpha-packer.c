@@ -1631,6 +1631,24 @@ static void frontend_event_callback(enum obs_frontend_event event, void *data)
 		/* Create and register Dock panel */
 		alpha_packer_create_dock();
 	}
+
+	/* Release source reference before profile/scene collection change
+	 * to prevent "plugin did not properly unload sources" warning */
+	if (event == OBS_FRONTEND_EVENT_PROFILE_CHANGING ||
+	    event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING) {
+		if (g_recording_instance) {
+			if (g_recording_instance->recording) {
+				alpha_source_stop_recording(g_recording_instance);
+				if (g_recording_instance->output)
+					obs_output_force_stop(g_recording_instance->output);
+				alpha_source_finish_stop(g_recording_instance);
+			}
+			if (g_recording_instance->target_source) {
+				obs_source_release(g_recording_instance->target_source);
+				g_recording_instance->target_source = NULL;
+			}
+		}
+	}
 }
 
 bool obs_module_load(void)
