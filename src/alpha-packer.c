@@ -1536,6 +1536,41 @@ EXPORT const char *alpha_packer_get_current_source(void)
 	return g_recording_instance->source_name;
 }
 
+EXPORT int alpha_packer_get_frames_dropped(void)
+{
+	if (!g_recording_instance || !g_recording_instance->output)
+		return 0;
+	return obs_output_get_frames_dropped(g_recording_instance->output);
+}
+
+EXPORT int alpha_packer_get_output_total_frames(void)
+{
+	if (!g_recording_instance || !g_recording_instance->output)
+		return 0;
+	return obs_output_get_total_frames(g_recording_instance->output);
+}
+
+EXPORT uint64_t alpha_packer_get_total_bytes(void)
+{
+	if (!g_recording_instance || !g_recording_instance->output)
+		return 0;
+	return obs_output_get_total_bytes(g_recording_instance->output);
+}
+
+EXPORT uint32_t alpha_packer_get_skipped_frames(void)
+{
+	if (!g_recording_instance || !g_recording_instance->view_video)
+		return 0;
+	return video_output_get_skipped_frames(g_recording_instance->view_video);
+}
+
+EXPORT uint32_t alpha_packer_get_video_total_frames(void)
+{
+	if (!g_recording_instance || !g_recording_instance->view_video)
+		return 0;
+	return video_output_get_total_frames(g_recording_instance->view_video);
+}
+
 /* ============================================================================
  * Module Entry Points
  * ============================================================================ */

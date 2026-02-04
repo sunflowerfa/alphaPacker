@@ -15,6 +15,7 @@
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QTimer>
+#include <QGroupBox>
 
 class AlphaPackerDock : public QWidget {
 	Q_OBJECT
@@ -65,6 +66,15 @@ private:
 	QLabel *bitrateLabel;         // Bitrate label
 	QLabel *cqpLabel;             // CQP label
 
+	// Stats section (方案 B+C)
+	QLabel *healthIndicator;        // Health indicator light (green/yellow/red)
+	QGroupBox *statsGroup;          // Collapsible stats panel
+	QLabel *statsOutputFrames;      // Output frames: x / y (xx.x%)
+	QLabel *statsDroppedFrames;     // Encoder dropped frames
+	QLabel *statsSkippedFrames;     // Render skipped frames
+	QLabel *statsFileSize;          // Output file size
+	QLabel *statsBitrate;           // Actual bitrate
+
 	// Timers
 	QTimer *updateTimer;
 	QTimer *stopCheckTimer;
@@ -74,6 +84,10 @@ private:
 	bool isStopping;
 	int stopCheckCount;
 	uint64_t recordStartTime;
+
+	// Stats state
+	uint64_t lastBytes;
+	uint64_t lastBytesTime;
 };
 
 // C interface for creating dock from C code
