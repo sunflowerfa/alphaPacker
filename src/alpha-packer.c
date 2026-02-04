@@ -899,31 +899,35 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 	 * This allows NVENC/QSV/AMF to receive NV12 textures directly */
 	view_ovi.gpu_conversion = true;
 
-	/* Determine output frame rate based on fps_mode setting
+	/* Determine frame rate divisor based on fps_mode setting
+	 * Using frame_rate_divisor instead of modifying view fps to avoid queue buildup
 	 * 0=Auto (reduce fps for high resolution with software encoder only)
-	 * 1=30fps (force 30fps)
-	 * 2=60fps (use source fps) */
+	 * 1=30fps (use divisor=2 if source is 60fps)
+	 * 2=60fps (use source fps, divisor=1) */
 	int fps_mode = src->fps_mode;
 	bool is_hw_enc = is_windows_hw_encoder(encoder_id) || is_videotoolbox_encoder(encoder_id);
+	uint32_t frame_rate_divisor = 1;
 
 	if (fps_mode == 0) {
-		/* Auto mode: only reduce frame rate for software encoders at high resolution
-		 * Hardware encoders (NVENC) can handle 4K 60fps with proper settings */
+		/* Auto mode: only reduce frame rate for software encoders at high resolution */
 		uint64_t total_pixels = (uint64_t)out_width * out_height;
 		if (!is_hw_enc && total_pixels > 8000000 && ovi.fps_num > 30) {
-			view_ovi.fps_num = 30;
-			view_ovi.fps_den = 1;
+			frame_rate_divisor = 2;
 			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u with software encoder, "
-			               "auto-reducing encoding fps to 30",
-			               out_width, out_height);
+			               "using frame_rate_divisor=%u for ~%ufps",
+			               out_width, out_height, frame_rate_divisor, ovi.fps_num / frame_rate_divisor);
 		}
 	} else if (fps_mode == 1) {
-		/* Force 30fps */
-		view_ovi.fps_num = 30;
-		view_ovi.fps_den = 1;
-		blog(LOG_INFO, "[alpha_packer] FPS mode set to 30fps");
+		/* Force 30fps using divisor */
+		if (ovi.fps_num >= 60) {
+			frame_rate_divisor = 2;
+		} else if (ovi.fps_num >= 48) {
+			frame_rate_divisor = 2; /* 48fps -> 24fps, close enough */
+		}
+		blog(LOG_INFO, "[alpha_packer] FPS mode set to 30fps, using frame_rate_divisor=%u",
+		               frame_rate_divisor);
 	}
-	/* fps_mode == 2: keep source fps */
+	/* fps_mode == 2: keep source fps, divisor=1 */
 
 	/* Add view to OBS rendering loop - this creates a video_t */
 	src->view_video = obs_view_add2(src->record_view, &view_ovi);
@@ -1112,6 +1116,14 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		obs_view_destroy(src->record_view);
 		src->record_view = NULL;
 		return;
+	}
+
+	/* Apply frame rate divisor if needed (for 30fps mode)
+	 * This must be done before setting video and before encoder starts */
+	if (frame_rate_divisor > 1) {
+		obs_encoder_set_frame_rate_divisor(src->video_encoder, frame_rate_divisor);
+		blog(LOG_INFO, "[alpha_packer] Applied frame_rate_divisor=%u to encoder",
+		               frame_rate_divisor);
 	}
 
 	/* Connect encoder to view's video output - this uses OBS native GPU pipeline */
