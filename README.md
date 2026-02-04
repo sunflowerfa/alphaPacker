@@ -12,10 +12,10 @@ Packs RGBA frames into "RGB + Alpha" structure for recording with standard encod
 
 | Comparison | ProRes 4444 | Green Screen | Sunflowerfa Alpha Packer |
 |------------|-------------|--------------|--------------------------|
-| 1 min 4K file | ~15 GB | ~300 MB | **~400 MB** |
-| Hardware Accel | macOS only | Yes | **Yes** |
-| Alpha Quality | Perfect | Edge loss | **Perfect** |
-| Semi-transparency | Yes | No | **Yes** |
+| 1 min 4K file | ~15 GB | ~300 MB | **~200 MB**              |
+| Hardware Accel | macOS only | Yes | **Yes**                  |
+| Alpha Quality | Perfect | Edge loss | **Perfect**              |
+| Semi-transparency | Yes | No | **Yes**                  |
 
 **Author**: Sunflowerfa | **Platform**: Windows / macOS
 
