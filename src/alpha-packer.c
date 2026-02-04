@@ -895,10 +895,6 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 	view_ovi.output_width = out_width;
 	view_ovi.output_height = out_height;
 
-	/* Enable GPU conversion for hardware encoder compatibility
-	 * This allows NVENC/QSV/AMF to receive NV12 textures directly */
-	view_ovi.gpu_conversion = true;
-
 	/* Determine output frame rate based on fps_mode setting
 	 * 0=Auto (reduce fps for high resolution with software encoder only)
 	 * 1=30fps (force 30fps)
