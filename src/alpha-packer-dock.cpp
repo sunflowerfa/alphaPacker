@@ -59,6 +59,9 @@ extern "C" {
 	extern uint64_t alpha_packer_get_total_bytes(void);
 	extern uint32_t alpha_packer_get_skipped_frames(void);
 	extern uint32_t alpha_packer_get_video_total_frames(void);
+	extern const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
+	                                                      uint32_t packed_width,
+	                                                      uint32_t packed_height);
 }
 
 // Source enumeration callback
@@ -197,6 +200,8 @@ void AlphaPackerDock::setupUI()
 		uint32_t caps = obs_get_encoder_caps(encoder_id);
 		if ((caps & OBS_ENCODER_CAP_DEPRECATED) != 0)
 			continue;
+		if ((caps & OBS_ENCODER_CAP_INTERNAL) != 0)
+			continue;
 
 		if (obs_get_encoder_type(encoder_id) != OBS_ENCODER_VIDEO)
 			continue;
@@ -204,7 +209,14 @@ void AlphaPackerDock::setupUI()
 		if (strcmp(encoder_id, "obs_x264") == 0)
 			continue;
 
+		// Filter out slow software encoders unsuitable for real-time recording
+		if (strcmp(encoder_id, "aom-av1") == 0 ||
+		    strcmp(encoder_id, "svt-av1") == 0)
+			continue;
+
 		const char *name = obs_encoder_get_display_name(encoder_id);
+		if (name && strstr(name, "Fallback"))
+			continue;
 		if (name)
 			encoderCombo->addItem(QString::fromUtf8(name), QString::fromUtf8(encoder_id));
 	}
@@ -305,7 +317,7 @@ void AlphaPackerDock::setupUI()
 	// Stats group (collapsible)
 	statsGroup = new QGroupBox(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stats")));
 	statsGroup->setCheckable(true);
-	statsGroup->setChecked(false); // Collapsed by default
+	statsGroup->setChecked(true); // Expanded by default
 	QGridLayout *statsLayout = new QGridLayout(statsGroup);
 	statsLayout->setContentsMargins(8, 4, 8, 4);
 	statsLayout->setVerticalSpacing(2);
@@ -499,6 +511,46 @@ void AlphaPackerDock::onRecordButtonClicked()
 				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error")),
 				QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Error.InvalidOutputPath")));
 			return;
+		}
+
+		// Check encoder dimension limits before starting
+		obs_source_t *checkSource = obs_get_source_by_name(sourceName.toUtf8().constData());
+		if (checkSource) {
+			uint32_t srcW = obs_source_get_base_width(checkSource);
+			uint32_t srcH = obs_source_get_base_height(checkSource);
+			uint32_t packedH = srcH * 2;
+
+			// Apply same scale logic as recording
+			int scaleMode = outputScaleCombo->currentData().toInt();
+			uint32_t outW = srcW, outH = packedH;
+			if (scaleMode == 3) {
+				uint64_t px = (uint64_t)outW * outH;
+				if (px > 8000000) scaleMode = 2;
+				else if (px > 4000000) scaleMode = 1;
+				else scaleMode = 0;
+			}
+			if (scaleMode == 1) { outW = outW * 3 / 4; outH = outH * 3 / 4; }
+			else if (scaleMode == 2) { outW /= 2; outH /= 2; }
+
+			const char *fallback = alpha_packer_get_fallback_encoder(
+				encoderId.toUtf8().constData(), outW, outH);
+			if (fallback) {
+				QString msg = QString(obs_module_text("AlphaPacker.Dock.Error.EncoderLimit"))
+					.arg(outW).arg(outH)
+					.arg(QString::fromUtf8(obs_encoder_get_display_name(
+						encoderId.toUtf8().constData())))
+					.arg(QString::fromUtf8(obs_encoder_get_display_name(fallback)));
+				QMessageBox::StandardButton reply = QMessageBox::question(this,
+					QString::fromUtf8(obs_module_text("AlphaPacker.Dock.EncoderFallback")),
+					msg, QMessageBox::Yes | QMessageBox::No);
+				if (reply == QMessageBox::Yes) {
+					encoderId = QString::fromUtf8(fallback);
+				} else {
+					obs_source_release(checkSource);
+					return;
+				}
+			}
+			obs_source_release(checkSource);
 		}
 
 		alpha_packer_start_recording(

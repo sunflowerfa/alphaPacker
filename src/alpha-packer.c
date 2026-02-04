@@ -752,7 +752,9 @@ static const char *get_windows_hevc_fallback_encoder(void)
 	return NULL;
 }
 
-/* NVENC maximum dimension (RTX 40 series supports 8192x8192) */
+/* NVENC H.264 maximum dimension (4096 on all NVIDIA GPUs) */
+#define NVENC_H264_MAX_DIMENSION 4096
+/* NVENC HEVC/AV1 maximum dimension (RTX 40 series supports 8192x8192) */
 #define NVENC_MAX_DIMENSION 8192
 
 /* Recording functions */
@@ -838,7 +840,25 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		}
 	}
 
-	/* Check NVENC dimension limits (max 8192x8192 for RTX 40 series)
+	/* Check NVENC H.264 dimension limit (max 4096 per dimension)
+	 * H.264 NVENC has a stricter limit than HEVC/AV1, fallback to HEVC if exceeded */
+	if (is_h264_encoder(encoder_id) && strstr(encoder_id, "nvenc") != NULL) {
+		if (out_width > NVENC_H264_MAX_DIMENSION || out_height > NVENC_H264_MAX_DIMENSION) {
+			blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u exceeds NVENC H.264 max dimension (%u), "
+			                  "falling back to HEVC encoder",
+			                  out_width, out_height, NVENC_H264_MAX_DIMENSION);
+			const char *fallback = get_windows_hevc_fallback_encoder();
+			if (fallback) {
+				blog(LOG_INFO, "[alpha_packer] Falling back to encoder: %s", fallback);
+				encoder_id = fallback;
+			} else {
+				blog(LOG_ERROR, "[alpha_packer] No HEVC/AV1 encoder available for fallback");
+				return;
+			}
+		}
+	}
+
+	/* Check NVENC HEVC/AV1 dimension limits (max 8192x8192 for RTX 40 series)
 	 * If height exceeds limit, we need to scale down the output */
 	if (strstr(encoder_id, "nvenc") != NULL) {
 		if (out_height > NVENC_MAX_DIMENSION || out_width > NVENC_MAX_DIMENSION) {
@@ -1569,6 +1589,34 @@ EXPORT uint32_t alpha_packer_get_video_total_frames(void)
 	if (!g_recording_instance || !g_recording_instance->view_video)
 		return 0;
 	return video_output_get_total_frames(g_recording_instance->view_video);
+}
+
+EXPORT const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
+                                                      uint32_t packed_width,
+                                                      uint32_t packed_height)
+{
+#ifdef _WIN32
+	/* NVENC H.264: max 4096 per dimension */
+	if (encoder_id && strstr(encoder_id, "nvenc") != NULL &&
+	    is_h264_encoder(encoder_id)) {
+		if (packed_width > NVENC_H264_MAX_DIMENSION ||
+		    packed_height > NVENC_H264_MAX_DIMENSION) {
+			return get_windows_hevc_fallback_encoder();
+		}
+	}
+	/* Generic H.264 macroblock limit check */
+	if (encoder_id && is_h264_encoder(encoder_id) &&
+	    exceeds_h264_limits(packed_width, packed_height)) {
+		return get_windows_hevc_fallback_encoder();
+	}
+#endif
+#ifdef __APPLE__
+	/* VideoToolbox H.264: max height 2304 */
+	if (encoder_id && is_h264_hw_encoder(encoder_id) && packed_height > 2304) {
+		return "com.apple.videotoolbox.videoencoder.ave.hevc";
+	}
+#endif
+	return NULL;
 }
 
 /* ============================================================================
