@@ -33,6 +33,6 @@
     </choice>
 
     <!-- Package reference -->
-    <pkg-ref id="com.github.obs-alpha-packer" version="1.4.5" onConclusion="none">obs-alpha-packer-component.pkg</pkg-ref>
+    <pkg-ref id="com.github.obs-alpha-packer" version="1.5.0" onConclusion="none">obs-alpha-packer-component.pkg</pkg-ref>
 
 </installer-gui-script>

@@ -52,6 +52,7 @@ extern "C" {
 	extern void alpha_packer_begin_stop_recording(void);
 	extern bool alpha_packer_is_output_active(void);
 	extern void alpha_packer_finish_stop_recording(void);
+	extern void alpha_packer_force_stop_output(void);
 	extern bool alpha_packer_is_recording(void);
 	extern uint64_t alpha_packer_get_record_time(void);
 	extern int alpha_packer_get_frames_dropped(void);
@@ -64,7 +65,7 @@ extern "C" {
 	                                                      uint32_t packed_height);
 }
 
-// Source enumeration callback
+// Source enumeration callback (used for both sources and scenes)
 static bool enum_sources_proc(void *data, obs_source_t *source)
 {
 	QComboBox *combo = static_cast<QComboBox*>(data);
@@ -79,6 +80,18 @@ static bool enum_sources_proc(void *data, obs_source_t *source)
 		combo->addItem(QString::fromUtf8(name), QString::fromUtf8(name));
 
 	return true;
+}
+
+// Helper: check if an encoder ID is hardware-based
+static bool is_hw_encoder_id(const char *id)
+{
+	if (!id) return false;
+	return strstr(id, "nvenc") != nullptr ||
+	       strstr(id, "qsv") != nullptr ||
+	       strstr(id, "amf") != nullptr ||
+	       strstr(id, "videotoolbox") != nullptr ||
+	       strstr(id, "com.apple") != nullptr ||
+	       strstr(id, "prores") != nullptr;
 }
 
 // Signal handler callback for source create/destroy
@@ -188,9 +201,9 @@ void AlphaPackerDock::setupUI()
 	QHBoxLayout *encoderLayout = new QHBoxLayout();
 	QLabel *encoderLabel = new QLabel(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Encoder")));
 	encoderCombo = new QComboBox();
-	encoderCombo->addItem("x264", "obs_x264");
+	encoderCombo->addItem("[SW] x264", "obs_x264");
 
-	// Add hardware encoders
+	// Add hardware encoders with [HW]/[SW] prefix (#17)
 	const char *encoder_id = nullptr;
 	size_t i = 0;
 	while (obs_enum_encoder_types(i++, &encoder_id)) {
@@ -217,8 +230,11 @@ void AlphaPackerDock::setupUI()
 		const char *name = obs_encoder_get_display_name(encoder_id);
 		if (name && strstr(name, "Fallback"))
 			continue;
-		if (name)
-			encoderCombo->addItem(QString::fromUtf8(name), QString::fromUtf8(encoder_id));
+		if (name) {
+			QString prefix = is_hw_encoder_id(encoder_id) ? "[HW] " : "[SW] ";
+			encoderCombo->addItem(prefix + QString::fromUtf8(name),
+			                      QString::fromUtf8(encoder_id));
+		}
 	}
 
 	encoderLayout->addWidget(encoderLabel);
@@ -318,6 +334,11 @@ void AlphaPackerDock::setupUI()
 	statsGroup = new QGroupBox(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stats")));
 	statsGroup->setCheckable(true);
 	statsGroup->setChecked(true); // Expanded by default
+	// Connect toggled signal to actually show/hide content (#13)
+	connect(statsGroup, &QGroupBox::toggled, [this](bool on) {
+		for (auto *child : statsGroup->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+			child->setVisible(on);
+	});
 	QGridLayout *statsLayout = new QGridLayout(statsGroup);
 	statsLayout->setContentsMargins(8, 4, 8, 4);
 	statsLayout->setVerticalSpacing(2);
@@ -381,9 +402,13 @@ void AlphaPackerDock::refreshSourceList()
 {
 	QString currentSource = sourceCombo->currentData().toString();
 
+	// Block signals during rebuild to avoid spurious saveSettings calls (#16)
+	sourceCombo->blockSignals(true);
+
 	sourceCombo->clear();
 	sourceCombo->addItem(QString::fromUtf8(obs_module_text("AlphaPacker.Source.None")), "");
 	obs_enum_sources(enum_sources_proc, sourceCombo);
+	obs_enum_scenes(enum_sources_proc, sourceCombo); // Also enumerate scenes (#12)
 
 	// Restore previous selection if still available
 	if (!currentSource.isEmpty()) {
@@ -391,6 +416,8 @@ void AlphaPackerDock::refreshSourceList()
 		if (idx >= 0)
 			sourceCombo->setCurrentIndex(idx);
 	}
+
+	sourceCombo->blockSignals(false);
 }
 
 void AlphaPackerDock::notifySourceChanged()
@@ -834,11 +861,12 @@ void AlphaPackerDock::checkStopComplete()
 		return;
 	}
 
-	// Timeout after 5 seconds (100 * 50ms)
+	// Timeout after 5 seconds (100 * 50ms) (#11)
 	if (stopCheckCount >= 100) {
 		stopCheckTimer->stop();
 
-		// Force finish even if output still active
+		// Force stop output first, then finish cleanup
+		alpha_packer_force_stop_output();
 		alpha_packer_finish_stop_recording();
 
 		// Update UI
