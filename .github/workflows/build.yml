@@ -295,17 +295,34 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
-      - name: Package
+      - name: Package ZIP
         run: |
           mkdir -p install
           cp -R build/obs-alpha-packer.plugin install/
           cd install && zip -r ../obs-alpha-packer-macos.zip obs-alpha-packer.plugin
 
-      - name: Upload Artifact
+      - name: Build macOS Installer (pkg)
+        run: |
+          cd installer/macos
+          chmod +x build-installer.sh scripts/preinstall scripts/postinstall uninstall.command
+          ./build-installer.sh --skip-build
+
+          echo "Installer created:"
+          ls -la output/
+
+      - name: Upload ZIP Artifact
         uses: actions/upload-artifact@v4
         with:
           name: obs-alpha-packer-macos
           path: obs-alpha-packer-macos.zip
+
+      - name: Upload Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-alpha-packer-macos-installer
+          path: |
+            installer/macos/output/*.pkg
+            installer/macos/output/uninstall.command
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
@@ -324,10 +341,23 @@ jobs:
         with:
           name: obs-alpha-packer-windows-x64
 
-      - name: Download macOS Artifact
+      - name: Download macOS ZIP Artifact
         uses: actions/download-artifact@v4
         with:
           name: obs-alpha-packer-macos
+
+      - name: Download macOS Installer Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: obs-alpha-packer-macos-installer
+          path: macos-installer
+
+      - name: List downloaded files
+        run: |
+          echo "Root directory:"
+          ls -la
+          echo "macOS installer directory:"
+          ls -la macos-installer/
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
@@ -336,5 +366,7 @@ jobs:
             *.exe
             obs-alpha-packer-windows-x64.zip
             obs-alpha-packer-macos.zip
+            macos-installer/*.pkg
+            macos-installer/uninstall.command
           draft: false
           prerelease: false

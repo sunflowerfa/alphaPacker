@@ -26,7 +26,7 @@ RGBA フレームを「RGB + Alpha」構造にパッキングし、標準エン�
 - 解像度制限の自動検出とスマート処理
 - 内蔵Dockコントロールパネルで簡単操作
 - 多言語対応（英語、中国語、日本語）
-- Windowsインストーラーでワンクリックインストール/アンインストール
+- Windows / macOSインストーラーでワンクリックインストール/アンインストール
 
 ---
 
@@ -49,10 +49,29 @@ RGBA フレームを「RGB + Alpha」構造にパッキングし、標準エン�
 **アンインストール**：
 - Windows設定 → アプリ → "OBS Alpha Packer" を検索 → アンインストール
 
-### macOS
+### macOS（インストーラー推奨）
 
-[Releases](https://github.com/sunflowerfa/alphaPacker/releases) から `obs-alpha-packer-macos.zip` をダウンロードし、解凍して `.plugin` ファイルを以下にコピー：
+[Releases](https://github.com/sunflowerfa/alphaPacker/releases) からダウンロード：
 
+| ファイル | 説明 |
+|----------|------|
+| `OBS-Alpha-Packer-x.x.x.pkg` | **インストーラー（推奨）** |
+| `obs-alpha-packer-macos.zip` | ポータブル ZIP |
+
+**インストーラーの特徴**：
+- `.pkg` をダブルクリックでインストール
+- 多言語インターフェース
+- OBSが実行中かどうかを自動検出
+- アンインストールスクリプト付き
+
+**アンインストール**：
+- `uninstall.command` スクリプトをダブルクリック、または手動で削除：
+  ```
+  rm -rf ~/Library/Application\ Support/obs-studio/plugins/obs-alpha-packer.plugin
+  ```
+
+**手動インストール（ポータブル）**：
+ZIPを解凍して `.plugin` ファイルを以下にコピー：
 ```
 ~/Library/Application Support/obs-studio/plugins/
 ```
@@ -326,14 +345,19 @@ Dockパネル以外に、他の録画プラグインと組み合わせてフィ�
 ./build.sh install      # ビルドしてインストール
 ```
 
-### インストーラービルド（Windows）
+### インストーラービルド
 
+**Windows**（[Inno Setup 6](https://jrsoftware.org/isdl.php) が必要）：
 ```powershell
 cd installer
 .\build-installer.ps1
 ```
 
-[Inno Setup 6](https://jrsoftware.org/isdl.php) が必要です。
+**macOS**（Xcode Command Line Toolsが必要）：
+```bash
+cd installer/macos
+./build-installer.sh
+```
 
 ---
 

@@ -1,0 +1,44 @@
+#!/bin/bash
+#
+# OBS Alpha Packer - Pre-installation Script
+#
+# Checks if OBS is running and prompts user to close it
+#
+
+# Check if OBS is running
+if pgrep -x "OBS" > /dev/null 2>&1 || pgrep -x "obs" > /dev/null 2>&1; then
+    # Display dialog to user (English / Chinese / Japanese)
+    osascript -e 'display dialog "OBS Studio is currently running.\nPlease quit OBS Studio before continuing.\n\nOBS Studio 正在运行中。\n请先退出 OBS Studio 再继续安装。\n\nOBS Studio が実行中です。\n続行する前に OBS Studio を終了してください。" buttons {"Quit OBS / 退出 / 終了", "Cancel / 取消 / キャンセル"} default button 1 with icon caution with title "OBS Alpha Packer Installer"' 2>/dev/null
+
+    BUTTON=$?
+
+    if [ $BUTTON -eq 0 ]; then
+        # User clicked "Quit OBS"
+        osascript -e 'tell application "OBS" to quit' 2>/dev/null
+        sleep 2
+
+        # Check again
+        if pgrep -x "OBS" > /dev/null 2>&1 || pgrep -x "obs" > /dev/null 2>&1; then
+            # Force quit if still running
+            killall "OBS" 2>/dev/null || killall "obs" 2>/dev/null
+            sleep 1
+        fi
+
+        # Final check
+        if pgrep -x "OBS" > /dev/null 2>&1 || pgrep -x "obs" > /dev/null 2>&1; then
+            osascript -e 'display dialog "Unable to quit OBS Studio.\nPlease manually quit OBS and try again.\n\n无法退出 OBS Studio。\n请手动退出 OBS 后重试。\n\nOBS Studio を終了できませんでした。\n手動で終了してから再試行してください。" buttons {"OK"} default button 1 with icon stop with title "OBS Alpha Packer Installer"' 2>/dev/null
+            exit 1
+        fi
+    else
+        # User clicked "Cancel"
+        exit 1
+    fi
+fi
+
+# Remove old installation if exists
+PLUGIN_PATH="$HOME/Library/Application Support/obs-studio/plugins/obs-alpha-packer.plugin"
+if [ -d "$PLUGIN_PATH" ]; then
+    rm -rf "$PLUGIN_PATH"
+fi
+
+exit 0

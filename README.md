@@ -26,7 +26,7 @@ Packs RGBA frames into "RGB + Alpha" structure for recording with standard encod
 - Automatic resolution limit detection and smart handling
 - Built-in Dock control panel for easy operation
 - Multi-language support (English, Chinese, Japanese)
-- Windows installer for one-click install/uninstall
+- Windows / macOS installer for one-click install/uninstall
 
 ---
 
@@ -49,10 +49,29 @@ Download from [Releases](https://github.com/sunflowerfa/alphaPacker/releases):
 **Uninstall**:
 - Windows Settings → Apps → Search "OBS Alpha Packer" → Uninstall
 
-### macOS
+### macOS (Installer Recommended)
 
-Download `obs-alpha-packer-macos.zip` from [Releases](https://github.com/sunflowerfa/alphaPacker/releases), extract and copy the `.plugin` file to:
+Download from [Releases](https://github.com/sunflowerfa/alphaPacker/releases):
 
+| File | Description |
+|------|-------------|
+| `OBS-Alpha-Packer-x.x.x.pkg` | **Installer (Recommended)** |
+| `obs-alpha-packer-macos.zip` | Portable ZIP |
+
+**Installer Features**:
+- Double-click `.pkg` to install
+- Multi-language interface
+- Auto-detects if OBS is running
+- Includes uninstall script
+
+**Uninstall**:
+- Double-click `uninstall.command` script, or manually delete:
+  ```
+  rm -rf ~/Library/Application\ Support/obs-studio/plugins/obs-alpha-packer.plugin
+  ```
+
+**Manual Install (Portable)**:
+Extract ZIP and copy `.plugin` file to:
 ```
 ~/Library/Application Support/obs-studio/plugins/
 ```
@@ -326,14 +345,19 @@ Besides the Dock panel, you can use filter mode with other recording plugins:
 ./build.sh install      # Build and install
 ```
 
-### Build Installer (Windows)
+### Build Installer
 
+**Windows** (requires [Inno Setup 6](https://jrsoftware.org/isdl.php)):
 ```powershell
 cd installer
 .\build-installer.ps1
 ```
 
-Requires [Inno Setup 6](https://jrsoftware.org/isdl.php).
+**macOS** (requires Xcode Command Line Tools):
+```bash
+cd installer/macos
+./build-installer.sh
+```
 
 ---
 

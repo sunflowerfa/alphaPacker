@@ -1,0 +1,41 @@
+#!/bin/bash
+#
+# OBS Alpha Packer - Post-installation Script
+#
+# Moves plugin to user's home directory (required for non-admin users)
+# and displays completion message
+#
+
+# The pkg installs to /Library/Application Support/obs-studio/plugins/
+# but OBS looks in ~/Library/Application Support/obs-studio/plugins/
+# So we need to move it to the user's home directory
+
+SOURCE_DIR="/Library/Application Support/obs-studio/plugins/obs-alpha-packer.plugin"
+TARGET_DIR="$HOME/Library/Application Support/obs-studio/plugins"
+TARGET_PLUGIN="$TARGET_DIR/obs-alpha-packer.plugin"
+
+# Create target directory if not exists
+mkdir -p "$TARGET_DIR"
+
+# Remove old installation if exists
+if [ -d "$TARGET_PLUGIN" ]; then
+    rm -rf "$TARGET_PLUGIN"
+fi
+
+# Move plugin to user directory
+if [ -d "$SOURCE_DIR" ]; then
+    cp -R "$SOURCE_DIR" "$TARGET_PLUGIN"
+    rm -rf "$SOURCE_DIR"
+
+    # Clean up empty parent directories
+    rmdir "/Library/Application Support/obs-studio/plugins" 2>/dev/null || true
+    rmdir "/Library/Application Support/obs-studio" 2>/dev/null || true
+fi
+
+# Set correct ownership
+chown -R "$(whoami)" "$TARGET_PLUGIN"
+
+# Display completion message (English / Chinese / Japanese)
+osascript -e 'display dialog "OBS Alpha Packer has been installed successfully!\nPlease restart OBS Studio to load the plugin.\n\n安装成功！\n请重启 OBS Studio 以加载插件。\n\nインストールが完了しました！\nOBS Studio を再起動してプラグインを読み込んでください。" buttons {"OK"} default button 1 with icon note with title "OBS Alpha Packer"' 2>/dev/null
+
+exit 0

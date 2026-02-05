@@ -26,7 +26,7 @@
 - ✅ 自动检测分辨率限制并智能处理
 - ✅ 内置 Dock 控制面板，操作便捷
 - ✅ 中英文双语支持
-- ✅ Windows 安装程序，一键安装/卸载
+- ✅ Windows / macOS 安装程序，一键安装/卸载
 
 ---
 
@@ -49,10 +49,29 @@
 **卸载方法**：
 - Windows 设置 → 应用 → 已安装的应用 → 搜索 "OBS Alpha Packer" → 卸载
 
-### macOS
+### macOS（推荐使用安装程序）
 
-从 [Releases](https://github.com/sunflowerfa/alphaPacker/releases) 下载 `obs-alpha-packer-macos.zip`，解压后将 `.plugin` 文件复制到：
+从 [Releases](https://github.com/sunflowerfa/alphaPacker/releases) 下载：
 
+| 文件 | 说明 |
+|------|------|
+| `OBS-Alpha-Packer-x.x.x.pkg` | **安装程序（推荐）** |
+| `obs-alpha-packer-macos.zip` | 便携版 ZIP |
+
+**安装程序特性**：
+- 双击 `.pkg` 即可安装
+- 支持中英文界面
+- 自动检测 OBS 是否运行
+- 配套卸载脚本
+
+**卸载方法**：
+- 双击 `uninstall.command` 脚本，或手动删除：
+  ```
+  rm -rf ~/Library/Application\ Support/obs-studio/plugins/obs-alpha-packer.plugin
+  ```
+
+**手动安装（便携版）**：
+解压 ZIP 后将 `.plugin` 文件复制到：
 ```
 ~/Library/Application Support/obs-studio/plugins/
 ```
@@ -332,14 +351,19 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 ./build.sh install      # 构建并安装
 ```
 
-### 构建安装程序 (Windows)
+### 构建安装程序
 
+**Windows**（需要 [Inno Setup 6](https://jrsoftware.org/isdl.php)）：
 ```powershell
 cd installer
 .\build-installer.ps1
 ```
 
-需要安装 [Inno Setup 6](https://jrsoftware.org/isdl.php)。
+**macOS**（需要 Xcode Command Line Tools）：
+```bash
+cd installer/macos
+./build-installer.sh
+```
 
 ---
 

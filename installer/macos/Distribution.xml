@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>OBS Alpha Packer</title>
+    <organization>com.github</organization>
+    <domains enable_localSystem="false" enable_currentUserHome="true"/>
+
+    <!-- Minimum macOS version -->
+    <os-version min="10.15"/>
+
+    <!-- Welcome, License, Conclusion -->
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+
+    <!-- Background image (optional) -->
+    <!-- <background file="background.png" alignment="bottomleft" scaling="none"/> -->
+
+    <!-- Options -->
+    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="x86_64,arm64"/>
+
+    <!-- Choices outline -->
+    <choices-outline>
+        <line choice="default">
+            <line choice="obs-alpha-packer"/>
+        </line>
+    </choices-outline>
+
+    <!-- Default choice -->
+    <choice id="default"/>
+
+    <!-- Plugin choice -->
+    <choice id="obs-alpha-packer" visible="false" selected="true" title="OBS Alpha Packer Plugin">
+        <pkg-ref id="com.github.obs-alpha-packer"/>
+    </choice>
+
+    <!-- Package reference -->
+    <pkg-ref id="com.github.obs-alpha-packer" version="1.4.5" onConclusion="none">obs-alpha-packer-component.pkg</pkg-ref>
+
+</installer-gui-script>
