@@ -352,6 +352,7 @@ C:\ProgramData\obs-studio\plugins\
         ├── alpha-packer.effect
         └── locale\
             ├── en-US.ini
+            ├── ja-JP.ini
             └── zh-CN.ini
 ```
 

@@ -280,6 +280,9 @@ if(OS_MACOS)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_SOURCE_DIR}/data/locale/zh-CN.ini"
             "$<TARGET_BUNDLE_CONTENT_DIR:${PLUGIN_NAME}>/Resources/locale/zh-CN.ini"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/data/locale/ja-JP.ini"
+            "$<TARGET_BUNDLE_CONTENT_DIR:${PLUGIN_NAME}>/Resources/locale/ja-JP.ini"
         COMMENT "Copying plugin data files to bundle"
     )
 
