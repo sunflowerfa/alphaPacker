@@ -34,61 +34,25 @@ VertData VSDefault(VertData v_in)
 float4 PSAlphaPacker(VertData v_in) : TARGET
 {
 	float2 uv = v_in.uv;
-	float2 sample_uv;
 
 	/*
-	 * Remap UV coordinates:
-	 *   - Top half (uv.y in [0, 0.5]): sample from [0, 1] of original texture
-	 *   - Bottom half (uv.y in [0.5, 1]): sample from [0, 1] of original texture
+	 * Remap UV: both halves sample from full [0,1] range of original texture.
+	 * Top half (uv.y < 0.5): map [0, 0.5] -> [0, 1]
+	 * Bottom half (uv.y >= 0.5): map [0.5, 1] -> [0, 1]
 	 */
-	sample_uv.x = uv.x;
+	float is_bottom = step(0.5, uv.y);
+	float2 sample_uv = float2(uv.x, (uv.y - is_bottom * 0.5) * 2.0);
 
-	if (uv.y < 0.5) {
-		/* Top half: map [0, 0.5] -> [0, 1] */
-		sample_uv.y = uv.y * 2.0;
-	} else {
-		/* Bottom half: map [0.5, 1] -> [0, 1] */
-		sample_uv.y = (uv.y - 0.5) * 2.0;
-	}
-
-	/* Sample the original image */
 	float4 rgba = image.Sample(textureSampler, sample_uv);
 
 	/*
-	 * Output based on which half:
-	 *   - Top half: Original RGBA
-	 *   - Bottom half: Alpha as grayscale
+	 * Branchless output selection (#5):
+	 *   Top half (is_bottom=0): original RGBA
+	 *   Bottom half (is_bottom=1): alpha as grayscale
 	 */
-	if (uv.y < 0.5) {
-		return rgba;
-	} else {
-		float alpha = rgba.a;
-		return float4(alpha, alpha, alpha, 1.0);
-	}
-}
-
-float4 PSAlphaPackerMultiply(VertData v_in) : TARGET
-{
-	float2 uv = v_in.uv;
-	float2 sample_uv;
-
-	sample_uv.x = uv.x;
-
-	if (uv.y < 0.5) {
-		sample_uv.y = uv.y * 2.0;
-	} else {
-		sample_uv.y = (uv.y - 0.5) * 2.0;
-	}
-
-	float4 rgba = image.Sample(textureSampler, sample_uv);
-
-	if (uv.y < 0.5) {
-		rgba.rgb *= multiplier;
-		return rgba;
-	} else {
-		float alpha = rgba.a;
-		return float4(alpha, alpha, alpha, 1.0);
-	}
+	float a = rgba.a;
+	float4 alpha_gray = float4(a, a, a, 1.0);
+	return lerp(rgba, alpha_gray, is_bottom);
 }
 
 technique Draw
@@ -97,14 +61,5 @@ technique Draw
 	{
 		vertex_shader = VSDefault(v_in);
 		pixel_shader  = PSAlphaPacker(v_in);
-	}
-}
-
-technique DrawMultiply
-{
-	pass
-	{
-		vertex_shader = VSDefault(v_in);
-		pixel_shader  = PSAlphaPackerMultiply(v_in);
 	}
 }

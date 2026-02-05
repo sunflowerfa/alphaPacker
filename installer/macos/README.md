@@ -94,11 +94,11 @@ installer/macos/
 ```bash
 # 签名 pkg
 productsign --sign "Developer ID Installer: Your Name (TEAM_ID)" \
-    output/OBS-Alpha-Packer-1.4.5.pkg \
-    output/OBS-Alpha-Packer-1.4.5-signed.pkg
+    output/OBS-Alpha-Packer-1.5.0.pkg \
+    output/OBS-Alpha-Packer-1.5.0-signed.pkg
 
 # 公证
-xcrun notarytool submit output/OBS-Alpha-Packer-1.4.5-signed.pkg \
+xcrun notarytool submit output/OBS-Alpha-Packer-1.5.0-signed.pkg \
     --apple-id "your@email.com" \
     --password "app-specific-password" \
     --team-id "TEAM_ID" \
