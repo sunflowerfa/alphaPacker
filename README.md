@@ -6,29 +6,90 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue)](https://github.com/sunflowerfa/alphaPacker/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-orange)](LICENSE)
 
-> Record transparent videos with H.264/HEVC — Small files, GPU acceleration, perfect Alpha channel preservation
+> 🎬 **Record transparent videos with H.264/HEVC** — Small files, GPU acceleration, perfect Alpha channel preservation
 
 Packs RGBA frames into "RGB + Alpha" structure for recording with standard encoders. Restore transparency in post-production using track mattes.
 
 | Comparison | ProRes 4444 | Green Screen | Sunflowerfa Alpha Packer |
 |------------|-------------|--------------|--------------------------|
-| 1 min 4K file | ~15 GB | ~300 MB | **~200 MB**              |
-| Hardware Accel | macOS only | Yes | **Yes**                  |
-| Alpha Quality | Perfect | Edge loss | **Perfect**              |
-| Semi-transparency | Yes | No | **Yes**                  |
+| 1 min 4K file | ~15 GB | ~300 MB | **~200 MB** |
+| Hardware Accel | ⚠️ macOS only | ✅ | ✅ |
+| Alpha Quality | Perfect | Edge loss | **Perfect** |
+| Semi-transparency | ✅ | ❌ | **✅** |
 
 **Author**: Sunflowerfa | **Platform**: Windows / macOS
 
 ## Features
 
-- Record transparent video using standard encoders (no ProRes/MOV required)
-- Hardware-accelerated encoding (NVENC/QSV/AMF/VideoToolbox)
-- Automatic resolution limit detection and smart handling
-- Built-in Dock control panel for easy operation
-- Multi-language support (English, Chinese, Japanese)
-- Windows / macOS installer for one-click install/uninstall
+- ✅ Record transparent video using standard encoders (no ProRes/MOV required)
+- ✅ Hardware-accelerated encoding (NVENC/QSV/AMF/VideoToolbox)
+- ✅ Automatic resolution limit detection and smart handling
+- ✅ Built-in Dock control panel for easy operation
+- ✅ Multi-language support (English, Chinese, Japanese)
+- ✅ Windows / macOS installer for one-click install/uninstall
 
----
+## Typical Use Case: VTuber Recording
+
+Here's a typical workflow for VTubers to record transparent avatar footage using this plugin:
+
+### Workflow Diagram
+
+```mermaid
+flowchart LR
+    A[" VTuber Software<br/>(Transparent BG Output)<br/>───────────<br/>VTube Studio<br/>VSeeFace<br/>Live2D Cubism "] -->|" Spout/NDI<br/>Transparent Stream "| B[" OBS Studio<br/>(Spout2 Capture)<br/>───────────<br/>Select Spout Source<br/>as Target Source "]
+    B -->|" Alpha Packer<br/>Pack & Record "| C[" Transparent Video<br/>(MP4)<br/>───────────<br/>Restore Alpha<br/>in Post-Production "]
+```
+
+### Step-by-Step Guide
+
+#### 1. VTuber Software Setup
+
+Enable **Spout output** (transparent background) in your VTuber software:
+
+| Software | Setting Location |
+|----------|------------------|
+| **VTube Studio** | Settings → Output → Enable Spout2 |
+| **VSeeFace** | Settings → Enable Spout Output |
+| **Live2D Cubism** | Output Settings → Spout |
+| **VMagicMirror** | Settings → Spout Output |
+
+> **Tip**: Make sure the background is set to transparent, not green screen or solid color.
+
+#### 2. Add Spout Source in OBS
+
+1. Install [OBS Spout2 Plugin](https://github.com/Off-World-Live/obs-spout2-plugin)
+2. In OBS, Add Source → **Spout2 Capture**
+3. Select your VTuber software's Spout output
+
+#### 3. Record with Alpha Packer
+
+1. Open Dock panel (View → Docks → Alpha Packer)
+2. **Target Source**: Select the Spout2 Capture source
+3. Configure encoder and bitrate
+4. Click **Start Recording**
+
+#### 4. Post-Production
+
+After recording, use **Track Matte** in your editing software to restore transparency (see "Post-Production" section below).
+
+### Use Cases
+
+| Scenario | Description |
+|----------|-------------|
+| **Video Editing** | Overlay transparent avatar on gameplay, tutorials |
+| **Stream Clips** | Add avatar footage to highlight clips |
+| **Short-form Content** | Create TikTok/YouTube Shorts with transparent avatar |
+| **Collaborations** | Export transparent assets for other creators |
+| **Emotes/Stickers** | Record specific actions for animated emotes |
+
+### macOS Users
+
+On macOS, use **NDI** or **Syphon** instead of Spout:
+
+| Protocol | OBS Plugin | Description |
+|----------|------------|-------------|
+| NDI | [obs-ndi](https://github.com/obs-ndi/obs-ndi) | Cross-device network streaming |
+| Syphon | [obs-syphon](https://github.com/zakk4223/obs-syphon) | macOS native sharing |
 
 ## Installation
 
@@ -46,8 +107,7 @@ Download from [Releases](https://github.com/sunflowerfa/alphaPacker/releases):
 - Multi-language interface
 - Auto-creates uninstaller
 
-**Uninstall**:
-- Windows Settings → Apps → Search "OBS Alpha Packer" → Uninstall
+**Uninstall**: Windows Settings → Apps → Search "OBS Alpha Packer" → Uninstall
 
 ### macOS (Installer Recommended)
 
@@ -64,42 +124,39 @@ Download from [Releases](https://github.com/sunflowerfa/alphaPacker/releases):
 - Auto-detects if OBS is running
 - Includes uninstall script
 
-**Uninstall**:
-- Double-click `uninstall.command` script, or manually delete:
-  ```
-  rm -rf ~/Library/Application\ Support/obs-studio/plugins/obs-alpha-packer.plugin
-  ```
+**Uninstall**: Double-click `uninstall.command` script, or manually delete:
+```
+rm -rf ~/Library/Application\ Support/obs-studio/plugins/obs-alpha-packer.plugin
+```
 
-**Manual Install (Portable)**:
-Extract ZIP and copy `.plugin` file to:
+**Manual Install (Portable)**: Extract ZIP and copy `.plugin` file to:
 ```
 ~/Library/Application Support/obs-studio/plugins/
 ```
 
----
-
 ## How It Works
 
-```
-Original (1920x1080)       Packed (1920x2160)
-┌───────────────────┐     ┌───────────────────┐
-│                   │     │   RGB Color       │
-│   RGBA Frame      │ --> │   (Top Half)      │
-│                   │     ├───────────────────┤
-└───────────────────┘     │   Alpha Gray      │
-                          │   (Bottom Half)   │
-                          └───────────────────┘
+```mermaid
+flowchart LR
+    subgraph Original [" Original Frame (1920×1080) "]
+        A[" RGBA Frame "]
+    end
+    Original -->|" Pack "| Packed
+    subgraph Packed [" Packed Frame (1920×2160) "]
+        direction TB
+        B1[" RGB Color<br/>(Top Half) "]
+        B2[" Alpha Grayscale<br/>(Bottom Half) "]
+        B1 --- B2
+    end
 ```
 
 The Alpha channel is stored as a grayscale image in the bottom half (white=opaque, black=transparent). Restore transparency in post-production using track mattes.
-
----
 
 ## Quick Start
 
 ### 1. Open Dock Panel
 
-Menu → **View** → **Alpha Packer**
+Menu → **View** → **Docks** → **Alpha Packer**
 
 ### 2. Configure Recording
 
@@ -115,8 +172,6 @@ Menu → **View** → **Alpha Packer**
 
 Click **Start Recording** → Click **Stop Recording** when done
 
----
-
 ## Resolution Support
 
 ### Automatic Handling
@@ -125,9 +180,9 @@ The plugin automatically detects and handles resolution limits:
 
 | Source Resolution | Packed | Handling |
 |-------------------|--------|----------|
-| 1080p (1920×1080) | 1920×2160 | Direct recording |
-| 4K (3840×2160) | 3840×4320 | Direct recording |
-| 8K (7680×4320) | 7680×8640 | Auto-scaling |
+| 1080p (1920×1080) | 1920×2160 | ✅ Direct recording |
+| 4K (3840×2160) | 3840×4320 | ✅ Direct recording |
+| 8K (7680×4320) | 7680×8640 | ⚠️ Auto-scaling |
 
 ### 8K Source Handling
 
@@ -137,7 +192,10 @@ When packed 8K height exceeds NVENC limit (8192):
 2. **Auto scaling**: Proportionally scale to fit within 8192 (~5% resolution loss)
 3. **Complete frame**: No cropping, preserves full content
 
----
+```
+8K Source Processing:
+7680×4320 → Pack → 7680×8640 → Auto-scale → 7280×8192 → NVENC HEVC Record
+```
 
 ## Recommended Settings
 
@@ -150,15 +208,13 @@ When packed 8K height exceeds NVENC limit (8192):
 | 2K (2560×1440) | 2560×2880 | 20,000 - 25,000 Kbps | ~150 - 190 MB |
 | 4K (3840×2160) | 3840×4320 | 20,000 - 30,000 Kbps | ~150 - 225 MB |
 
-> **Tip**: The bottom half of the packed frame is a grayscale Alpha map, which contains far less information than the color portion. So the bitrate does not need to double. 20,000 Kbps is sufficient for most resolutions. Insufficient bitrate may cause blocking artifacts on Alpha edges.
+> **Tip**: The bottom half of the packed frame is a grayscale Alpha map with less information than the color portion. Insufficient bitrate may cause blocking artifacts on Alpha edges.
 
 | Use Case | Encoder | Rate Control | Bitrate | Notes |
 |----------|---------|--------------|---------|-------|
 | **Recommended** | NVENC HEVC | CBR | 20,000 Kbps | Hardware accelerated, HEVC is more efficient |
 | **Compatibility** | x264 | CBR | 20,000 Kbps | Software encoding, high CPU usage, best compatibility |
 | **Small File** | NVENC H.264 | CBR | 10,000 - 15,000 Kbps | Smaller file size, suitable for simple scenes |
-
----
 
 ## Supported Encoders
 
@@ -236,8 +292,6 @@ When packed 8K height exceeds NVENC limit (8192):
 | Apple Silicon | VT H.264 | VT HEVC | HEVC |
 | No dGPU | x264 | ❌ | Reduce resolution |
 
----
-
 ## Post-Production
 
 Restore transparency in editing software.
@@ -274,14 +328,15 @@ For 4K composition:
 4. **Layer 2 Position**: `1920, 2160`
 5. **Enable Track Matte column**: Right-click layer name → Columns → Modes
 6. **Set Matte**: Layer 2's track matte select **"Luma Matte 'Layer 1'"**
+   - Layer 1 will auto-hide; if not, manually hide it
 
 #### Fix Black Edges: Pre-compose Method (Recommended)
 
-> **Important**: AE and PR have different default Alpha handling modes. Without this step, semi-transparent edges will have black fringing.
+> ⚠️ **Important**: AE and PR have different default Alpha handling modes. Without this step, semi-transparent edges will have black fringing.
 
 After completing the track matte setup:
 
-1. **Pre-compose**: Select both layers, right-click → **"Pre-compose"**
+1. **Pre-compose**: Select both layers (RGB and Alpha matte), right-click → **"Pre-compose"**
    - Check **"Move all attributes into the new composition"**
    - Name it something like "Transparent Character"
 2. **Apply Effect**: Select the pre-comp layer, search and add **"Remove Color Matting"** effect
@@ -309,8 +364,6 @@ For 4K timeline:
 
 > **Other resolutions**: Scale position values proportionally. For 1080p source, X center is 960, Y offset is 1080.
 
----
-
 ## Filter Mode (Optional)
 
 Besides the Dock panel, you can use filter mode with other recording plugins:
@@ -318,8 +371,6 @@ Besides the Dock panel, you can use filter mode with other recording plugins:
 1. Add **Source Clone** → Select transparent source
 2. Right-click Source Clone → Filters → Add **Alpha Channel Packer**
 3. Use **Source Record** or similar plugins to record
-
----
 
 ## Building
 
@@ -359,8 +410,6 @@ cd installer/macos
 ./build-installer.sh
 ```
 
----
-
 ## Installation Paths
 
 ### Windows (Installer & build.ps1)
@@ -387,8 +436,6 @@ C:\ProgramData\obs-studio\plugins\
 └── obs-alpha-packer.plugin/
 ```
 
----
-
 ## FAQ
 
 **Q: Preview is black?**
@@ -408,8 +455,6 @@ A: Windows Settings → Apps → Search "OBS Alpha Packer" → Uninstall
 
 **Q: What transparent sources are supported?**
 A: Spout, NDI, Browser Source, PNG images, Alpha videos, some game captures, etc.
-
----
 
 ## Contributing
 
@@ -443,14 +488,11 @@ Help add language support:
 2. Translate all strings
 3. Submit PR
 
----
-
 ## Acknowledgments
 
 - [OBS Studio](https://obsproject.com/)
+- [OBS Spout2 Plugin](https://github.com/Off-World-Live/obs-spout2-plugin)
 - [Inno Setup](https://jrsoftware.org/isinfo.php)
-
----
 
 ## License
 

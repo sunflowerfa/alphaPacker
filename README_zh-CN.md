@@ -12,10 +12,10 @@
 
 | 对比 | ProRes 4444 | 绿幕方案 | Sunflowerfa Alpha Packer |
 |------|-------------|----------|--------------------------|
-| 1分钟 4K 文件 | ~15 GB | ~300 MB | **~200 MB**              |
-| 硬件加速 | ⚠️ 仅 macOS | ✅ | ✅                        |
-| Alpha 质量 | 完美 | 边缘损失 | **完美**                   |
-| 半透明支持 | ✅ | ❌ | **✅**                    |
+| 1分钟 4K 文件 | ~15 GB | ~300 MB | **~200 MB** |
+| 硬件加速 | ⚠️ 仅 macOS | ✅ | ✅ |
+| Alpha 质量 | 完美 | 边缘损失 | **完美** |
+| 半透明支持 | ✅ | ❌ | **✅** |
 
 **作者**: 葵花fa | **平台**: Windows / macOS
 
@@ -25,10 +25,71 @@
 - ✅ 支持硬件加速编码（NVENC/QSV/AMF/VideoToolbox）
 - ✅ 自动检测分辨率限制并智能处理
 - ✅ 内置 Dock 控制面板，操作便捷
-- ✅ 中英文双语支持
+- ✅ 中英日三语支持
 - ✅ Windows / macOS 安装程序，一键安装/卸载
 
----
+## 典型用例：虚拟主播录制
+
+以下是虚拟主播（VTuber）使用本插件录制透明形象素材的典型工作流程：
+
+### 工作流程图
+
+```mermaid
+flowchart LR
+    A[" VTuber 软件<br/>(透明背景输出)<br/>───────────<br/>VTube Studio<br/>VSeeFace<br/>Live2D Cubism "] -->|" Spout/NDI<br/>透明推流 "| B[" OBS Studio<br/>(Spout2 捕获)<br/>───────────<br/>选择 Spout 源<br/>作为目标源 "]
+    B -->|" Alpha Packer<br/>打包录制 "| C[" 透明视频文件<br/>(MP4)<br/>───────────<br/>后期软件还原<br/>透明通道 "]
+```
+
+### 步骤详解
+
+#### 1. VTuber 软件设置
+
+在您的 VTuber 软件中启用 **Spout 输出**（透明背景）：
+
+| 软件 | 设置位置 |
+|------|----------|
+| **VTube Studio** | 设置 → 输出 → 启用 Spout2 |
+| **VSeeFace** | 设置 → 启用 Spout 输出 |
+| **Live2D Cubism** | 输出设置 → Spout |
+| **VMagicMirror** | 设置 → Spout 输出 |
+
+> **提示**：确保输出背景设置为透明，而非绿幕或纯色背景。
+
+#### 2. OBS 添加 Spout 源
+
+1. 安装 [OBS Spout2 Plugin](https://github.com/Off-World-Live/obs-spout2-plugin)
+2. 在 OBS 中添加源 → **Spout2 捕获**
+3. 选择 VTuber 软件的 Spout 输出
+
+#### 3. Alpha Packer 录制
+
+1. 打开 Dock 面板（OBS主窗口 → 停靠窗口 → Alpha Packer控制面板）
+2. **目标源**：选择刚才添加的 Spout2 Capture 源
+3. 配置编码器和码率
+4. 点击 **开始录制**
+
+#### 4. 后期处理
+
+录制完成后，在剪辑软件中使用 **轨道遮罩** 还原透明通道（详见下方「后期处理」章节）。
+
+### 应用场景
+
+| 场景 | 说明 |
+|------|------|
+| **视频剪辑** | 将透明形象叠加到游戏实况、教程视频上 |
+| **直播切片** | 为切片视频添加透明形象素材 |
+| **短视频** | 制作 TikTok/抖音/B站 等平台的竖屏内容 |
+| **联动合作** | 导出透明素材供其他创作者使用 |
+| **表情包/贴纸** | 录制特定动作制作动态表情包 |
+
+### macOS 用户
+
+macOS 上可使用 **NDI** 或 **Syphon** 替代 Spout：
+
+| 协议 | OBS 插件 | 说明 |
+|------|----------|------|
+| NDI | [obs-ndi](https://github.com/obs-ndi/obs-ndi) | 跨设备网络传输 |
+| Syphon | [obs-syphon](https://github.com/zakk4223/obs-syphon) | macOS 原生共享 |
 
 ## 下载安装
 
@@ -46,8 +107,7 @@
 - 支持中英文界面
 - 自动创建卸载程序
 
-**卸载方法**：
-- Windows 设置 → 应用 → 已安装的应用 → 搜索 "OBS Alpha Packer" → 卸载
+**卸载方法**：Windows 设置 → 应用 → 搜索 "OBS Alpha Packer" → 卸载
 
 ### macOS（推荐使用安装程序）
 
@@ -60,46 +120,43 @@
 
 **安装程序特性**：
 - 双击 `.pkg` 即可安装
-- 支持中英文界面
+- 支持中英日三语界面
 - 自动检测 OBS 是否运行
 - 配套卸载脚本
 
-**卸载方法**：
-- 双击 `uninstall.command` 脚本，或手动删除：
-  ```
-  rm -rf ~/Library/Application\ Support/obs-studio/plugins/obs-alpha-packer.plugin
-  ```
+**卸载方法**：双击 `uninstall.command` 脚本，或手动删除：
+```
+rm -rf ~/Library/Application\ Support/obs-studio/plugins/obs-alpha-packer.plugin
+```
 
-**手动安装（便携版）**：
-解压 ZIP 后将 `.plugin` 文件复制到：
+**手动安装（便携版）**：解压 ZIP 后将 `.plugin` 文件复制到：
 ```
 ~/Library/Application Support/obs-studio/plugins/
 ```
 
----
-
 ## 原理
 
-```
-原始画面 (1920x1080)       打包后 (1920x2160)
-┌───────────────────┐     ┌───────────────────┐
-│                   │     │   RGB 色彩        │
-│   RGBA 画面       │ --> │   (上半部分)      │
-│                   │     ├───────────────────┤
-└───────────────────┘     │   Alpha 灰度      │
-                          │   (下半部分)      │
-                          └───────────────────┘
+```mermaid
+flowchart LR
+    subgraph 原始 [" 原始画面 (1920×1080) "]
+        A[" RGBA 画面 "]
+    end
+    原始 -->|" 打包 "| 打包后
+    subgraph 打包后 [" 打包后 (1920×2160) "]
+        direction TB
+        B1[" RGB 色彩<br/>(上半部分) "]
+        B2[" Alpha 灰度<br/>(下半部分) "]
+        B1 --- B2
+    end
 ```
 
 Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=透明），后期可通过轨道遮罩恢复透明度。
-
----
 
 ## 快速开始
 
 ### 1. 打开 Dock 面板
 
-菜单栏 → **视图** → **Alpha Packer**
+菜单栏 → **视图** → **停靠窗口** → **Alpha Packer**
 
 ### 2. 配置录制
 
@@ -114,8 +171,6 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 ### 3. 开始录制
 
 点击 **开始录制** → 完成后点击 **停止录制**
-
----
 
 ## 分辨率支持
 
@@ -142,8 +197,6 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 7680×4320 → 打包 → 7680×8640 → 自动缩放 → 7280×8192 → NVENC HEVC 录制
 ```
 
----
-
 ## 推荐设置
 
 **默认码率 20,000 Kbps (20 Mbps)**，适用于大多数场景。
@@ -162,8 +215,6 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 | **推荐** | NVENC HEVC | CBR | 20,000 Kbps | 硬件加速，HEVC 压缩效率高 |
 | **兼容性** | x264 | CBR | 20,000 Kbps | 软件编码，CPU 占用高，兼容性最好 |
 | **小文件** | NVENC H.264 | CBR | 10,000 - 15,000 Kbps | 文件体积小，适合简单场景 |
-
----
 
 ## 支持的编码器
 
@@ -241,8 +292,6 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 | Apple Silicon | VT H.264 | VT HEVC | HEVC |
 | 无独显 | x264 | ❌ | 降低分辨率 |
 
----
-
 ## 后期处理
 
 在剪辑软件中恢复透明通道。
@@ -315,8 +364,6 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 
 > **其他分辨率**：位置参数按比例调整。1080p 源的 X 中心为 960，Y 偏移为 1080。
 
----
-
 ## 滤镜模式（可选）
 
 除了 Dock 面板，还可以使用滤镜模式配合其他录制插件：
@@ -324,8 +371,6 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 1. 添加 **源克隆** → 选择透明源
 2. 右键源克隆 → 滤镜 → 添加 **Alpha 通道打包器**
 3. 使用 **Source Record** 等插件录制
-
----
 
 ## 构建
 
@@ -365,8 +410,6 @@ cd installer/macos
 ./build-installer.sh
 ```
 
----
-
 ## 安装路径
 
 ### Windows（安装程序 & build.ps1）
@@ -393,8 +436,6 @@ C:\ProgramData\obs-studio\plugins\
 └── obs-alpha-packer.plugin/
 ```
 
----
-
 ## 常见问题
 
 **Q: 预览黑屏？**
@@ -414,8 +455,6 @@ A: Windows 设置 → 应用 → 搜索 "OBS Alpha Packer" → 卸载
 
 **Q: 支持哪些透明源？**
 A: Spout、NDI、浏览器源、PNG 图像、带 Alpha 的视频、部分游戏捕获等。
-
----
 
 ## 贡献指南
 
@@ -449,14 +488,11 @@ A: Spout、NDI、浏览器源、PNG 图像、带 Alpha 的视频、部分游戏�
 2. 翻译所有字符串
 3. 提交 PR
 
----
-
 ## 致谢
 
 - [OBS Studio](https://obsproject.com/)
+- [OBS Spout2 Plugin](https://github.com/Off-World-Live/obs-spout2-plugin)
 - [Inno Setup](https://jrsoftware.org/isinfo.php)
-
----
 
 ## 许可证
 
