@@ -34,9 +34,6 @@
 #include <QThread>
 #include <QApplication>
 
-// Global pointer for signal callback access
-static AlphaPackerDock *g_dock_instance = nullptr;
-
 // External C functions from alpha-packer.c
 extern "C" {
 	extern const char *obs_module_text(const char *text);
@@ -49,20 +46,28 @@ extern "C" {
 	                                          int output_scale,
 	                                          int fps_mode);
 	extern void alpha_packer_stop_recording(void);
-	extern void alpha_packer_begin_stop_recording(void);
 	extern bool alpha_packer_is_output_active(void);
 	extern void alpha_packer_finish_stop_recording(void);
 	extern void alpha_packer_force_stop_output(void);
 	extern bool alpha_packer_is_recording(void);
-	extern uint64_t alpha_packer_get_record_time(void);
-	extern int alpha_packer_get_frames_dropped(void);
-	extern int alpha_packer_get_output_total_frames(void);
-	extern uint64_t alpha_packer_get_total_bytes(void);
-	extern uint32_t alpha_packer_get_skipped_frames(void);
-	extern uint32_t alpha_packer_get_video_total_frames(void);
+
+	struct alpha_packer_recording_stats {
+		uint64_t record_time_ns;
+		int frames_dropped;
+		int output_total_frames;
+		uint64_t total_bytes;
+		uint32_t skipped_frames;
+		uint32_t video_total_frames;
+	};
+	extern void alpha_packer_get_recording_stats(
+		struct alpha_packer_recording_stats *stats);
+
 	extern const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
 	                                                      uint32_t packed_width,
 	                                                      uint32_t packed_height);
+	extern void alpha_packer_calculate_output_dimensions(
+	        uint32_t src_width, uint32_t src_height, int scale_mode,
+	        uint32_t *out_width, uint32_t *out_height);
 }
 
 // Source enumeration callback (used for both sources and scenes)
@@ -109,7 +114,6 @@ AlphaPackerDock::AlphaPackerDock(QWidget *parent)
 	, isRecording(false)
 	, isStopping(false)
 	, stopCheckCount(0)
-	, recordStartTime(0)
 	, lastBytes(0)
 	, lastBytesTime(0)
 {
@@ -137,18 +141,12 @@ AlphaPackerDock::AlphaPackerDock(QWidget *parent)
 		signal_handler_connect(handler, "source_rename", source_signal_callback, this);
 	}
 
-	// Store global instance for cleanup
-	g_dock_instance = this;
-
 	// Refresh source list when sources change
 	refreshSourceList();
 }
 
 AlphaPackerDock::~AlphaPackerDock()
 {
-	// Clear global instance
-	g_dock_instance = nullptr;
-
 	// Unregister signal handlers
 	signal_handler_t *handler = obs_get_signal_handler();
 	if (handler) {
@@ -502,7 +500,7 @@ void AlphaPackerDock::onRecordButtonClicked()
 		updateTimer->stop();
 
 		// Begin async stop - this signals output to stop
-		alpha_packer_begin_stop_recording();
+		alpha_packer_stop_recording();
 
 		// Start polling for completion (every 50ms, max 5 seconds)
 		stopCheckTimer->start(50);
@@ -545,19 +543,13 @@ void AlphaPackerDock::onRecordButtonClicked()
 		if (checkSource) {
 			uint32_t srcW = obs_source_get_base_width(checkSource);
 			uint32_t srcH = obs_source_get_base_height(checkSource);
-			uint32_t packedH = srcH * 2;
 
-			// Apply same scale logic as recording
-			int scaleMode = outputScaleCombo->currentData().toInt();
-			uint32_t outW = srcW, outH = packedH;
-			if (scaleMode == 3) {
-				uint64_t px = (uint64_t)outW * outH;
-				if (px > 8000000) scaleMode = 2;
-				else if (px > 4000000) scaleMode = 1;
-				else scaleMode = 0;
-			}
-			if (scaleMode == 1) { outW = outW * 3 / 4; outH = outH * 3 / 4; }
-			else if (scaleMode == 2) { outW /= 2; outH /= 2; }
+			// (#3) Use shared dimension calculation to avoid duplication
+			uint32_t outW = 0, outH = 0;
+			alpha_packer_calculate_output_dimensions(
+				srcW, srcH,
+				outputScaleCombo->currentData().toInt(),
+				&outW, &outH);
 
 			const char *fallback = alpha_packer_get_fallback_encoder(
 				encoderId.toUtf8().constData(), outW, outH);
@@ -628,15 +620,13 @@ void AlphaPackerDock::setRecordingState(bool recording)
 		statsBitrate->setText("-");
 
 		// Disable settings while recording
-		sourceCombo->setEnabled(false);
-		outputPathEdit->setEnabled(false);
-		browseButton->setEnabled(false);
-		encoderCombo->setEnabled(false);
-		rateControlCombo->setEnabled(false);
-		bitrateSpinBox->setEnabled(false);
-		cqpSpinBox->setEnabled(false);
-		outputScaleCombo->setEnabled(false);
-		fpsModeCombo->setEnabled(false);
+		QWidget *settingsWidgets[] = {
+			sourceCombo, outputPathEdit, browseButton,
+			encoderCombo, rateControlCombo, bitrateSpinBox,
+			cqpSpinBox, outputScaleCombo, fpsModeCombo
+		};
+		for (auto *w : settingsWidgets)
+			w->setEnabled(false);
 	} else {
 		recordButton->setText(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.StartRecord")));
 		recordButton->setStyleSheet(
@@ -651,15 +641,13 @@ void AlphaPackerDock::setRecordingState(bool recording)
 		timeLabel->setText("00:00:00");
 
 		// Enable settings
-		sourceCombo->setEnabled(true);
-		outputPathEdit->setEnabled(true);
-		browseButton->setEnabled(true);
-		encoderCombo->setEnabled(true);
-		rateControlCombo->setEnabled(true);
-		bitrateSpinBox->setEnabled(true);
-		cqpSpinBox->setEnabled(true);
-		outputScaleCombo->setEnabled(true);
-		fpsModeCombo->setEnabled(true);
+		QWidget *settingsWidgets[] = {
+			sourceCombo, outputPathEdit, browseButton,
+			encoderCombo, rateControlCombo, bitrateSpinBox,
+			cqpSpinBox, outputScaleCombo, fpsModeCombo
+		};
+		for (auto *w : settingsWidgets)
+			w->setEnabled(true);
 	}
 }
 
@@ -668,7 +656,10 @@ void AlphaPackerDock::updateRecordTime()
 	if (!isRecording)
 		return;
 
-	uint64_t ns = alpha_packer_get_record_time();
+	struct alpha_packer_recording_stats stats;
+	alpha_packer_get_recording_stats(&stats);
+
+	uint64_t ns = stats.record_time_ns;
 	uint64_t seconds = ns / 1000000000ULL;
 	uint64_t minutes = seconds / 60;
 	uint64_t hours = minutes / 60;
@@ -686,11 +677,11 @@ void AlphaPackerDock::updateRecordTime()
 	bool shouldUpdateStats = (elapsed - lastBytesTime >= 1000000000ULL) || lastBytesTime == 0;
 
 	if (shouldUpdateStats) {
-		int dropped = alpha_packer_get_frames_dropped();
-		int outputTotal = alpha_packer_get_output_total_frames();
-		uint64_t totalBytes = alpha_packer_get_total_bytes();
-		uint32_t skipped = alpha_packer_get_skipped_frames();
-		uint32_t videoTotal = alpha_packer_get_video_total_frames();
+		int dropped = stats.frames_dropped;
+		int outputTotal = stats.output_total_frames;
+		uint64_t totalBytes = stats.total_bytes;
+		uint32_t skipped = stats.skipped_frames;
+		uint32_t videoTotal = stats.video_total_frames;
 
 		// Output frames: outputTotal / videoTotal (percentage)
 		if (videoTotal > 0) {

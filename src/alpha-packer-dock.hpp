@@ -83,7 +83,6 @@ private:
 	bool isRecording;
 	bool isStopping;
 	int stopCheckCount;
-	uint64_t recordStartTime;
 
 	// Stats state
 	uint64_t lastBytes;

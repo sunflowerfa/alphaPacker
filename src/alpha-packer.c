@@ -45,6 +45,24 @@
 #define ap_atomic_load_long(ptr)     __atomic_load_n((ptr), __ATOMIC_SEQ_CST)
 #endif
 
+/* Cross-platform mutex for protecting g_recording_instance access
+ * between the GPU render thread and UI thread. */
+#ifdef _WIN32
+#include <windows.h>
+static CRITICAL_SECTION g_recording_mutex;
+#define recording_mutex_init()    InitializeCriticalSection(&g_recording_mutex)
+#define recording_mutex_destroy() DeleteCriticalSection(&g_recording_mutex)
+#define recording_mutex_lock()    EnterCriticalSection(&g_recording_mutex)
+#define recording_mutex_unlock()  LeaveCriticalSection(&g_recording_mutex)
+#else
+#include <pthread.h>
+static pthread_mutex_t g_recording_mutex = PTHREAD_MUTEX_INITIALIZER;
+#define recording_mutex_init()    (void)0
+#define recording_mutex_destroy() pthread_mutex_destroy(&g_recording_mutex)
+#define recording_mutex_lock()    pthread_mutex_lock(&g_recording_mutex)
+#define recording_mutex_unlock()  pthread_mutex_unlock(&g_recording_mutex)
+#endif
+
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("obs-alpha-packer", "en-US")
 
@@ -71,6 +89,16 @@ static inline void alpha_packer_create_dock(void) {}
 #define S_RATE_CONTROL  "rate_control"
 #define S_OUTPUT_SCALE  "output_scale"
 #define S_FPS_MODE      "fps_mode"
+
+/* (#4) Recording stats struct returned by alpha_packer_get_recording_stats() */
+struct alpha_packer_recording_stats {
+	uint64_t record_time_ns;
+	int frames_dropped;
+	int output_total_frames;
+	uint64_t total_bytes;
+	uint32_t skipped_frames;
+	uint32_t video_total_frames;
+};
 
 /* ============================================================================
  * Alpha Packer Filter (original filter, kept for compatibility)
@@ -273,7 +301,7 @@ struct alpha_packer_source_data {
 	obs_encoder_t *video_encoder;
 	obs_encoder_t *audio_encoder;
 	video_t *view_video;              /* Video output from view */
-	bool recording;
+	volatile long recording;
 	uint64_t record_start_time;
 
 	/* Output dimensions (may be aligned for hardware encoders) */
@@ -287,6 +315,15 @@ struct alpha_packer_source_data {
 	int rate_control; /* 0=CBR, 1=VBR, 2=CQP */
 	int output_scale; /* 0=100%, 1=75%, 2=50%, 3=Auto */
 	int fps_mode;     /* 0=Auto, 1=30fps, 2=60fps */
+
+	/* Target source render cache (#2: eliminates double rendering) */
+	gs_texrender_t *cached_render;
+	bool cache_valid;
+	uint32_t cached_width;
+	uint32_t cached_height;
+
+	/* Resource ownership for Dock reuse (#2) */
+	bool owns_effect;
 };
 
 /* Global recording instance for Dock control
@@ -296,6 +333,8 @@ struct alpha_packer_source_data {
  *   g_stopping / g_output_stopped are set on signal threads, read on UI thread.
  *   Use os_atomic for these flags to ensure visibility across threads. */
 static struct alpha_packer_source_data *g_recording_instance = NULL;
+/* Active Source instance for render cache sharing between preview and recording */
+static struct alpha_packer_source_data *g_active_source = NULL;
 static volatile long g_stopping = false;
 static volatile long g_output_stopped = false;
 
@@ -308,26 +347,21 @@ static void on_output_stop(void *data, calldata_t *cd)
 }
 
 /* ============================================================================
- * Shared render helper: capture source to texture, then draw with effect
- * Used by both proxy_source_render and alpha_source_render (#7)
+ * Render helpers (#2: split into cache + draw for double-render elimination)
  * ============================================================================ */
 
-static void render_alpha_packed_content(
+/* Render target source to a texrender, returning the resulting texture.
+ * This is the expensive operation (full source tree render). */
+static gs_texture_t *render_target_to_texrender(
 	obs_source_t *target_source,
 	gs_texrender_t *texrender,
-	gs_effect_t *effect,
-	gs_eparam_t *param_image,
-	gs_eparam_t *param_multiplier,
 	uint32_t base_width,
-	uint32_t base_height,
-	uint32_t out_width,
-	uint32_t out_height)
+	uint32_t base_height)
 {
-	/* Render target source to texture */
 	gs_texrender_reset(texrender);
 
 	if (!gs_texrender_begin(texrender, base_width, base_height))
-		return;
+		return NULL;
 
 	struct vec4 clear_color;
 	vec4_zero(&clear_color);
@@ -343,13 +377,24 @@ static void render_alpha_packed_content(
 
 	gs_texrender_end(texrender);
 
-	gs_texture_t *tex = gs_texrender_get_texture(texrender);
-	if (!tex)
+	return gs_texrender_get_texture(texrender);
+}
+
+/* Draw alpha-packed output from a pre-rendered source texture.
+ * This is cheap (single effect pass). */
+static void draw_alpha_packed(
+	gs_texture_t *source_tex,
+	gs_effect_t *effect,
+	gs_eparam_t *param_image,
+	gs_eparam_t *param_multiplier,
+	uint32_t out_width,
+	uint32_t out_height)
+{
+	if (!source_tex)
 		return;
 
-	/* Draw packed output using alpha packer effect with cached params (#6) */
 	if (param_image)
-		gs_effect_set_texture(param_image, tex);
+		gs_effect_set_texture(param_image, source_tex);
 
 	if (param_multiplier)
 		gs_effect_set_float(param_multiplier, 1.0f);
@@ -358,9 +403,35 @@ static void render_alpha_packed_content(
 	gs_enable_blending(false);
 
 	while (gs_effect_loop(effect, "Draw"))
-		gs_draw_sprite(tex, 0, out_width, out_height);
+		gs_draw_sprite(source_tex, 0, out_width, out_height);
 
 	gs_blend_state_pop();
+}
+
+/* Ensure target source is rendered to cache. Returns cached texture.
+ * Called on the graphics thread by render functions. */
+static gs_texture_t *ensure_target_cached(
+	struct alpha_packer_source_data *src,
+	uint32_t base_width,
+	uint32_t base_height)
+{
+	if (src->cache_valid &&
+	    src->cached_width == base_width &&
+	    src->cached_height == base_height) {
+		return gs_texrender_get_texture(src->cached_render);
+	}
+
+	gs_texture_t *tex = render_target_to_texrender(
+		src->target_source, src->cached_render,
+		base_width, base_height);
+
+	if (tex) {
+		src->cache_valid = true;
+		src->cached_width = base_width;
+		src->cached_height = base_height;
+	}
+
+	return tex;
 }
 
 /* ============================================================================
@@ -389,21 +460,27 @@ static void proxy_source_destroy(void *data)
 static uint32_t proxy_source_get_width(void *data)
 {
 	UNUSED_PARAMETER(data);
+	recording_mutex_lock();
+	uint32_t w = 0;
 	if (g_recording_instance && g_recording_instance->output_width > 0)
-		return g_recording_instance->output_width;
-	if (g_recording_instance && g_recording_instance->target_source)
-		return obs_source_get_base_width(g_recording_instance->target_source);
-	return 0;
+		w = g_recording_instance->output_width;
+	else if (g_recording_instance && g_recording_instance->target_source)
+		w = obs_source_get_base_width(g_recording_instance->target_source);
+	recording_mutex_unlock();
+	return w;
 }
 
 static uint32_t proxy_source_get_height(void *data)
 {
 	UNUSED_PARAMETER(data);
+	recording_mutex_lock();
+	uint32_t h = 0;
 	if (g_recording_instance && g_recording_instance->output_height > 0)
-		return g_recording_instance->output_height;
-	if (g_recording_instance && g_recording_instance->target_source)
-		return obs_source_get_base_height(g_recording_instance->target_source) * 2;
-	return 0;
+		h = g_recording_instance->output_height;
+	else if (g_recording_instance && g_recording_instance->target_source)
+		h = obs_source_get_base_height(g_recording_instance->target_source) * 2;
+	recording_mutex_unlock();
+	return h;
 }
 
 static void proxy_source_render(void *data, gs_effect_t *effect)
@@ -411,24 +488,47 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(effect);
 
-	if (!g_recording_instance || !g_recording_instance->target_source)
+	recording_mutex_lock();
+
+	if (!g_recording_instance || !g_recording_instance->target_source) {
+		recording_mutex_unlock();
 		return;
+	}
 
 	struct alpha_packer_source_data *src = g_recording_instance;
 
 	uint32_t base_width = obs_source_get_base_width(src->target_source);
 	uint32_t base_height = obs_source_get_base_height(src->target_source);
 
-	if (base_width == 0 || base_height == 0)
+	if (base_width == 0 || base_height == 0) {
+		recording_mutex_unlock();
 		return;
+	}
 
 	uint32_t out_width = src->output_width > 0 ? src->output_width : base_width;
 	uint32_t out_height = src->output_height > 0 ? src->output_height : base_height * 2;
 
-	render_alpha_packed_content(
-		src->target_source, src->texrender, src->effect,
-		src->param_image, src->param_multiplier,
-		base_width, base_height, out_width, out_height);
+	/* (#2) Try to reuse active Source's cached target render to avoid
+	 * rendering the same target source twice per frame. */
+	gs_texture_t *tex = NULL;
+	if (g_active_source &&
+	    g_active_source->cache_valid &&
+	    g_active_source->target_source == src->target_source &&
+	    g_active_source->cached_width == base_width &&
+	    g_active_source->cached_height == base_height) {
+		tex = gs_texrender_get_texture(g_active_source->cached_render);
+	}
+
+	if (!tex) {
+		/* No cached texture available, render target ourselves */
+		tex = render_target_to_texrender(src->target_source,
+			src->texrender, base_width, base_height);
+	}
+
+	draw_alpha_packed(tex, src->effect, src->param_image,
+		src->param_multiplier, out_width, out_height);
+
+	recording_mutex_unlock();
 }
 
 static struct obs_source_info proxy_source_info = {
@@ -465,6 +565,7 @@ static void *alpha_source_create(obs_data_t *settings, obs_source_t *context)
 	obs_enter_graphics();
 	src->effect = gs_effect_create_from_file(effect_path, NULL);
 	src->texrender = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+	src->cached_render = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
 	obs_leave_graphics();
 
 	bfree(effect_path);
@@ -472,6 +573,7 @@ static void *alpha_source_create(obs_data_t *settings, obs_source_t *context)
 	if (!src->effect) {
 		obs_enter_graphics();
 		gs_texrender_destroy(src->texrender);
+		gs_texrender_destroy(src->cached_render);
 		obs_leave_graphics();
 		bfree(src);
 		return NULL;
@@ -479,6 +581,9 @@ static void *alpha_source_create(obs_data_t *settings, obs_source_t *context)
 
 	src->param_image = gs_effect_get_param_by_name(src->effect, "image");
 	src->param_multiplier = gs_effect_get_param_by_name(src->effect, "multiplier");
+	src->owns_effect = true;
+
+	g_active_source = src;
 
 	alpha_source_update(src, settings);
 	return src;
@@ -490,8 +595,32 @@ static void alpha_source_destroy(void *data)
 {
 	struct alpha_packer_source_data *src = data;
 
-	if (src->recording)
+	if (ap_atomic_load_long(&src->recording))
 		alpha_source_stop_recording(src);
+
+	/* (#2) If Dock is borrowing our effect, give it its own copy
+	 * before we destroy ours. */
+	if (g_recording_instance && !g_recording_instance->owns_effect &&
+	    g_recording_instance->effect == src->effect) {
+		char *epath = obs_module_file("alpha-packer.effect");
+		obs_enter_graphics();
+		g_recording_instance->effect =
+			gs_effect_create_from_file(epath, NULL);
+		obs_leave_graphics();
+		bfree(epath);
+		if (g_recording_instance->effect) {
+			g_recording_instance->param_image =
+				gs_effect_get_param_by_name(
+					g_recording_instance->effect, "image");
+			g_recording_instance->param_multiplier =
+				gs_effect_get_param_by_name(
+					g_recording_instance->effect, "multiplier");
+			g_recording_instance->owns_effect = true;
+		}
+	}
+
+	if (g_active_source == src)
+		g_active_source = NULL;
 
 	if (src->target_source)
 		obs_source_release(src->target_source);
@@ -499,6 +628,7 @@ static void alpha_source_destroy(void *data)
 	obs_enter_graphics();
 	gs_effect_destroy(src->effect);
 	gs_texrender_destroy(src->texrender);
+	gs_texrender_destroy(src->cached_render);
 	obs_leave_graphics();
 
 	bfree(src->source_name);
@@ -536,11 +666,18 @@ static void alpha_source_update(void *data, obs_data_t *settings)
 	src->bitrate = (int)obs_data_get_int(settings, S_BITRATE);
 	src->cqp = (int)obs_data_get_int(settings, S_CQP);
 	src->rate_control = (int)obs_data_get_int(settings, S_RATE_CONTROL);
+	src->output_scale = (int)obs_data_get_int(settings, S_OUTPUT_SCALE);
+	src->fps_mode = (int)obs_data_get_int(settings, S_FPS_MODE);
 }
 
 static void alpha_source_tick(void *data, float seconds)
 {
 	struct alpha_packer_source_data *src = data;
+
+	/* (#2) Invalidate render cache each frame so the next render call
+	 * re-captures the target source. proxy_source_render (recording view)
+	 * can then reuse this cache instead of rendering the target again. */
+	src->cache_valid = false;
 
 	src->width = 0;
 	src->height = 0;
@@ -562,11 +699,12 @@ static void alpha_source_render(void *data, gs_effect_t *effect)
 	if (!src->target_source || src->width == 0 || src->height == 0)
 		return;
 
-	render_alpha_packed_content(
-		src->target_source, src->texrender, src->effect,
-		src->param_image, src->param_multiplier,
-		src->width, src->height,
-		src->width, src->height * 2);
+	/* (#2) Render target to cache (or reuse if already cached this frame).
+	 * proxy_source_render can then reuse this cached texture. */
+	gs_texture_t *tex = ensure_target_cached(src, src->width, src->height);
+
+	draw_alpha_packed(tex, src->effect, src->param_image,
+		src->param_multiplier, src->width, src->height * 2);
 }
 
 static uint32_t alpha_source_width(void *data)
@@ -617,41 +755,6 @@ static bool is_prores_encoder(const char *encoder_id)
 	       strstr(encoder_id, "ap4h") != NULL;
 }
 
-/* Helper: Check if encoder is Windows hardware encoder (NVENC, QSV, AMF) */
-static bool is_windows_hw_encoder(const char *encoder_id)
-{
-	if (!encoder_id)
-		return false;
-	return strstr(encoder_id, "nvenc") != NULL ||
-	       strstr(encoder_id, "qsv") != NULL ||
-	       strstr(encoder_id, "amf") != NULL;
-}
-
-/* Helper: Check if encoder is AMD AMF encoder */
-static bool is_amf_encoder(const char *encoder_id)
-{
-	if (!encoder_id)
-		return false;
-	return strstr(encoder_id, "amf") != NULL;
-}
-
-/* Helper: Check if encoder is Intel QSV encoder */
-static bool is_qsv_encoder(const char *encoder_id)
-{
-	if (!encoder_id)
-		return false;
-	return strstr(encoder_id, "qsv") != NULL;
-}
-
-/* Helper: Check if encoder is VideoToolbox hardware encoder */
-static bool is_videotoolbox_encoder(const char *encoder_id)
-{
-	if (!encoder_id)
-		return false;
-	return strstr(encoder_id, "videotoolbox") != NULL ||
-	       strstr(encoder_id, "com.apple") != NULL;
-}
-
 /* Helper: Align value to multiple of 16 (for hardware encoder compatibility) */
 static uint32_t align_to_16(uint32_t value)
 {
@@ -667,14 +770,6 @@ static bool is_h264_hw_encoder(const char *encoder_id)
 	       (strstr(encoder_id, "h264") != NULL &&
 	        strstr(encoder_id, "videotoolbox") != NULL &&
 	        strstr(encoder_id, "vcp") == NULL);
-}
-
-/* Helper: Check if encoder is HEVC encoder */
-static bool is_hevc_encoder(const char *encoder_id)
-{
-	if (!encoder_id)
-		return false;
-	return strstr(encoder_id, "hevc") != NULL;
 }
 
 /* Helper: Check if encoder is H.264 encoder (software or hardware) */
@@ -731,6 +826,494 @@ static const char *get_windows_hevc_fallback_encoder(void)
 #define NVENC_MAX_DIMENSION 8192
 
 /* ============================================================================
+ * Encoder Configuration Profiles (table-driven) (#3)
+ * Replaces the if-else chain with a registration table.
+ * To add a new encoder, add an entry to encoder_profiles[].
+ * ============================================================================ */
+
+typedef void (*encoder_configure_fn)(obs_data_t *settings, int rate_control,
+                                      int bitrate, int cqp,
+                                      uint32_t out_width, uint32_t out_height);
+
+typedef struct encoder_profile {
+	const char *id_pattern;         /* substring match, NULL = default fallback */
+	bool is_hardware;
+	encoder_configure_fn configure; /* NULL = no config needed (e.g. ProRes) */
+} encoder_profile_t;
+
+/* Forward declarations for profile table */
+static const encoder_profile_t encoder_profiles[];
+static const encoder_profile_t *find_encoder_profile(const char *encoder_id);
+
+/* Shared: set common hardware encoder properties */
+static void set_hw_encoder_common(obs_data_t *s, const char *bf_key)
+{
+	obs_data_set_string(s, "profile", "main");
+	obs_data_set_int(s, bf_key, 0);
+	obs_data_set_int(s, "keyint_sec", 2);
+}
+
+/* Shared: set max_bitrate for high-resolution encoding */
+static void set_high_res_max_bitrate(obs_data_t *s, int bitrate,
+                                      uint32_t w, uint32_t h)
+{
+	uint64_t pixels = (uint64_t)w * h;
+	if (pixels > (uint64_t)1920 * 1080 * 2) {
+		int max_br = bitrate > 0 ? bitrate * 2 : 50000;
+		obs_data_set_int(s, "max_bitrate", max_br);
+	}
+}
+
+static void configure_videotoolbox(obs_data_t *s, int rate_control,
+                                    int bitrate, int cqp,
+                                    uint32_t out_width, uint32_t out_height)
+{
+	if (rate_control == 2) {
+		double quality = 1.0 - (cqp / 51.0);
+		obs_data_set_double(s, "quality", quality);
+		obs_data_set_string(s, "rate_control", "CRF");
+	} else if (rate_control == 1) {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "VBR");
+	} else {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "CBR");
+	}
+	set_hw_encoder_common(s, "bframes");
+	set_high_res_max_bitrate(s, bitrate, out_width, out_height);
+}
+
+static void configure_amf(obs_data_t *s, int rate_control,
+                           int bitrate, int cqp,
+                           uint32_t out_width, uint32_t out_height)
+{
+	uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+	if (rate_control == 2) {
+		obs_data_set_int(s, "cqp", cqp);
+		obs_data_set_string(s, "rate_control", "CQP");
+	} else if (rate_control == 1) {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "VBR_LAT");
+	} else {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "CBR");
+	}
+
+	set_hw_encoder_common(s, "bf");
+
+	if (total_pixels > 8000000) {
+		obs_data_set_string(s, "preset", "speed");
+		obs_data_set_string(s, "usage", "ultralowlatency");
+		obs_data_set_bool(s, "vbaq", false);
+		obs_data_set_bool(s, "enforce_hrd", false);
+		blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: "
+		     "using AMF speed/ULL preset", out_width, out_height);
+	} else {
+		obs_data_set_string(s, "preset", "balanced");
+		obs_data_set_string(s, "usage", "lowlatency");
+	}
+	set_high_res_max_bitrate(s, bitrate, out_width, out_height);
+}
+
+static void configure_qsv(obs_data_t *s, int rate_control,
+                           int bitrate, int cqp,
+                           uint32_t out_width, uint32_t out_height)
+{
+	uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+	if (rate_control == 2) {
+		obs_data_set_int(s, "cqp", cqp);
+		obs_data_set_string(s, "rate_control", "CQP");
+	} else if (rate_control == 1) {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "VBR");
+	} else {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "CBR");
+	}
+
+	set_hw_encoder_common(s, "bf");
+
+	if (total_pixels > 8000000) {
+		obs_data_set_int(s, "target_usage", 7);
+		obs_data_set_bool(s, "lookahead", false);
+		blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: "
+		     "using QSV speed preset (TU7)", out_width, out_height);
+	} else {
+		obs_data_set_int(s, "target_usage", 4);
+	}
+	set_high_res_max_bitrate(s, bitrate, out_width, out_height);
+}
+
+static void configure_nvenc(obs_data_t *s, int rate_control,
+                            int bitrate, int cqp,
+                            uint32_t out_width, uint32_t out_height)
+{
+	uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+	if (rate_control == 2) {
+		obs_data_set_int(s, "cqp", cqp);
+		obs_data_set_string(s, "rate_control", "CQP");
+	} else if (rate_control == 1) {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "VBR");
+	} else {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "CBR");
+	}
+
+	set_hw_encoder_common(s, "bf");
+
+	if (total_pixels > 8000000) {
+		obs_data_set_string(s, "preset", "p1");
+		obs_data_set_string(s, "tune", "ull");
+		obs_data_set_string(s, "multipass", "disabled");
+		obs_data_set_bool(s, "lookahead", false);
+		obs_data_set_bool(s, "psycho_aq", false);
+		obs_data_set_bool(s, "adaptive_quantization", false);
+		blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: "
+		     "using NVENC P1/ULL preset", out_width, out_height);
+	} else {
+		obs_data_set_string(s, "preset", "p4");
+		obs_data_set_string(s, "tune", "ll");
+	}
+	set_high_res_max_bitrate(s, bitrate, out_width, out_height);
+}
+
+static void configure_x264(obs_data_t *s, int rate_control,
+                            int bitrate, int cqp,
+                            uint32_t out_width, uint32_t out_height)
+{
+	if (rate_control == 2) {
+		obs_data_set_int(s, "crf", cqp);
+		obs_data_set_string(s, "rate_control", "CRF");
+	} else if (rate_control == 1) {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "VBR");
+	} else {
+		obs_data_set_int(s, "bitrate", bitrate);
+		obs_data_set_string(s, "rate_control", "CBR");
+	}
+
+	uint64_t total_pixels = (uint64_t)out_width * out_height;
+
+	if (total_pixels > 8000000) {
+		obs_data_set_string(s, "preset", "ultrafast");
+		obs_data_set_string(s, "tune", "zerolatency");
+		obs_data_set_string(s, "x264opts",
+			"bframes=0:ref=1:rc-lookahead=0:sync-lookahead=0:"
+			"me=dia:subme=0:trellis=0");
+		blog(LOG_WARNING, "[alpha_packer] High resolution %ux%u with x264: "
+		     "using ultrafast preset. Consider using NVENC/HEVC "
+		     "for better performance.", out_width, out_height);
+	} else if (total_pixels > 4000000) {
+		obs_data_set_string(s, "preset", "superfast");
+		obs_data_set_string(s, "tune", "zerolatency");
+	} else {
+		obs_data_set_string(s, "preset", "veryfast");
+	}
+}
+
+static const encoder_profile_t encoder_profiles[] = {
+	{"videotoolbox", true,  configure_videotoolbox},
+	{"com.apple",    true,  configure_videotoolbox},
+	{"amf",          true,  configure_amf},
+	{"qsv",          true,  configure_qsv},
+	{"nvenc",        true,  configure_nvenc},
+	{"prores",       true,  NULL},
+	{"apcn",         true,  NULL},
+	{"apch",         true,  NULL},
+	{"apcs",         true,  NULL},
+	{"apco",         true,  NULL},
+	{"ap4h",         true,  NULL},
+	{NULL,           false, configure_x264},  /* default: software */
+};
+
+#define NUM_ENCODER_PROFILES \
+	(sizeof(encoder_profiles) / sizeof(encoder_profiles[0]))
+
+static const encoder_profile_t *find_encoder_profile(const char *encoder_id)
+{
+	if (encoder_id) {
+		for (size_t i = 0; i < NUM_ENCODER_PROFILES; i++) {
+			if (encoder_profiles[i].id_pattern &&
+			    strstr(encoder_id, encoder_profiles[i].id_pattern))
+				return &encoder_profiles[i];
+		}
+	}
+	return &encoder_profiles[NUM_ENCODER_PROFILES - 1];
+}
+
+/* Create fully-configured encoder settings via profile table dispatch */
+static obs_data_t *configure_encoder_settings(
+	const char *encoder_id, int rate_control, int bitrate, int cqp,
+	uint32_t out_width, uint32_t out_height)
+{
+	obs_data_t *settings = obs_data_create();
+	const encoder_profile_t *profile = find_encoder_profile(encoder_id);
+	if (profile->configure)
+		profile->configure(settings, rate_control, bitrate, cqp,
+		                   out_width, out_height);
+	return settings;
+}
+
+/* ============================================================================
+ * Recording Sub-functions (#3: extracted from alpha_source_start_recording)
+ * ============================================================================ */
+
+/* Calculate output dimensions after applying scale mode.
+ * packed_height should already be doubled (RGB + Alpha). */
+static void calculate_scaled_dimensions(
+	uint32_t base_width, uint32_t packed_height, int scale_mode,
+	uint32_t *out_width, uint32_t *out_height)
+{
+	*out_width = base_width;
+	*out_height = packed_height;
+
+	if (scale_mode == 3) {
+		uint64_t pixels = (uint64_t)(*out_width) * (*out_height);
+		if (pixels > 8000000)
+			scale_mode = 2;
+		else if (pixels > 4000000)
+			scale_mode = 1;
+		else
+			scale_mode = 0;
+	}
+
+	if (scale_mode == 1) {
+		*out_width = (*out_width * 3) / 4;
+		*out_height = (*out_height * 3) / 4;
+		blog(LOG_INFO, "[alpha_packer] Output scaled to 75%%: %ux%u",
+		     *out_width, *out_height);
+	} else if (scale_mode == 2) {
+		*out_width = *out_width / 2;
+		*out_height = *out_height / 2;
+		blog(LOG_INFO, "[alpha_packer] Output scaled to 50%%: %ux%u",
+		     *out_width, *out_height);
+	}
+}
+
+/* Resolve encoder ID: apply platform-specific fallback rules.
+ * May modify out_width/out_height for NVENC dimension limits.
+ * Returns resolved encoder_id, or NULL if no suitable encoder. */
+static const char *resolve_encoder_id(
+	const char *encoder_id,
+	uint32_t *out_width, uint32_t *out_height)
+{
+#ifdef __APPLE__
+	if (is_h264_hw_encoder(encoder_id) && *out_height > 2304) {
+		blog(LOG_WARNING, "[alpha_packer] H264 hardware encoder does not "
+		     "support height %u, falling back to HEVC hardware encoder",
+		     *out_height);
+		encoder_id = "com.apple.videotoolbox.videoencoder.ave.hevc";
+	}
+#elif defined(_WIN32)
+	if (is_h264_encoder(encoder_id) &&
+	    exceeds_h264_limits(*out_width, *out_height)) {
+		uint32_t macroblocks =
+			calculate_h264_macroblocks(*out_width, *out_height);
+		blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u (%u macroblocks)"
+		     " exceeds H.264 Level 6.2 limit (%u macroblocks)",
+		     *out_width, *out_height, macroblocks,
+		     H264_LEVEL_62_MAX_MACROBLOCKS);
+
+		const char *fallback = get_windows_hevc_fallback_encoder();
+		if (fallback) {
+			blog(LOG_INFO, "[alpha_packer] Falling back to "
+			     "encoder: %s", fallback);
+			encoder_id = fallback;
+		} else {
+			blog(LOG_ERROR, "[alpha_packer] No suitable encoder "
+			     "for resolution %ux%u. Please reduce source "
+			     "resolution or use HEVC/AV1 encoder.",
+			     *out_width, *out_height);
+			return NULL;
+		}
+	}
+
+	if (is_h264_encoder(encoder_id) &&
+	    strstr(encoder_id, "nvenc") != NULL) {
+		if (*out_width > NVENC_H264_MAX_DIMENSION ||
+		    *out_height > NVENC_H264_MAX_DIMENSION) {
+			blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u "
+			     "exceeds NVENC H.264 max dimension (%u), "
+			     "falling back to HEVC",
+			     *out_width, *out_height,
+			     NVENC_H264_MAX_DIMENSION);
+			const char *fallback =
+				get_windows_hevc_fallback_encoder();
+			if (fallback) {
+				blog(LOG_INFO, "[alpha_packer] Falling back "
+				     "to encoder: %s", fallback);
+				encoder_id = fallback;
+			} else {
+				blog(LOG_ERROR, "[alpha_packer] No HEVC/AV1 "
+				     "encoder available for fallback");
+				return NULL;
+			}
+		}
+	}
+
+	if (strstr(encoder_id, "nvenc") != NULL) {
+		if (*out_height > NVENC_MAX_DIMENSION ||
+		    *out_width > NVENC_MAX_DIMENSION) {
+			blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u "
+			     "exceeds NVENC max dimension (%u)",
+			     *out_width, *out_height, NVENC_MAX_DIMENSION);
+
+			float scale = 1.0f;
+			if (*out_height > NVENC_MAX_DIMENSION)
+				scale = (float)NVENC_MAX_DIMENSION /
+				        (float)*out_height;
+			if (*out_width > NVENC_MAX_DIMENSION) {
+				float ws = (float)NVENC_MAX_DIMENSION /
+				           (float)*out_width;
+				if (ws < scale)
+					scale = ws;
+			}
+
+			*out_width = ((uint32_t)(*out_width * scale)) & ~15;
+			*out_height = ((uint32_t)(*out_height * scale)) & ~15;
+			if (*out_width < 256) *out_width = 256;
+			if (*out_height < 256) *out_height = 256;
+
+			blog(LOG_INFO, "[alpha_packer] Auto-scaled to %ux%u "
+			     "to fit NVENC limits", *out_width, *out_height);
+		}
+	}
+#endif
+	return encoder_id;
+}
+
+/* Set up recording pipeline: view, proxy, output, encoders.
+ * Returns true on success. Caller must cleanup on failure. */
+static bool setup_recording_pipeline(
+	struct alpha_packer_source_data *src,
+	const char *encoder_id,
+	const struct obs_video_info *ovi,
+	uint32_t out_width, uint32_t out_height)
+{
+	src->record_view = obs_view_create();
+	if (!src->record_view)
+		return false;
+
+	src->proxy_source = obs_source_create_private("alpha_packer_proxy",
+		"alpha_packer_proxy_instance", NULL);
+	if (!src->proxy_source)
+		return false;
+
+	obs_view_set_source(src->record_view, 0, src->proxy_source);
+	obs_source_inc_active(src->proxy_source);
+	obs_source_inc_showing(src->proxy_source);
+
+	struct obs_video_info view_ovi = *ovi;
+	view_ovi.base_width = out_width;
+	view_ovi.base_height = out_height;
+	view_ovi.output_width = out_width;
+	view_ovi.output_height = out_height;
+	view_ovi.gpu_conversion = true;
+
+	/* Determine frame rate divisor */
+	const encoder_profile_t *profile = find_encoder_profile(encoder_id);
+	uint32_t frame_rate_divisor = 1;
+
+	if (src->fps_mode == 0) {
+		uint64_t total_pixels = (uint64_t)out_width * out_height;
+		if (!profile->is_hardware && total_pixels > 8000000 &&
+		    ovi->fps_num > 30) {
+			frame_rate_divisor = 2;
+			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u "
+			     "with software encoder, frame_rate_divisor=%u "
+			     "for ~%ufps", out_width, out_height,
+			     frame_rate_divisor,
+			     ovi->fps_num / frame_rate_divisor);
+		}
+	} else if (src->fps_mode == 1) {
+		if (ovi->fps_num >= 48)
+			frame_rate_divisor = 2;
+		blog(LOG_INFO, "[alpha_packer] FPS mode set to 30fps, "
+		     "frame_rate_divisor=%u", frame_rate_divisor);
+	}
+
+	src->view_video = obs_view_add2(src->record_view, &view_ovi);
+	if (!src->view_video)
+		return false;
+
+	/* Build output path */
+	const char *extension = is_prores_encoder(encoder_id) ? "mov" : "mp4";
+	time_t now = time(NULL);
+	struct tm tm_buf;
+#ifdef _WIN32
+	localtime_s(&tm_buf, &now);
+#else
+	localtime_r(&now, &tm_buf);
+#endif
+	struct tm *t = &tm_buf;
+
+	struct dstr output_path;
+	dstr_init(&output_path);
+	dstr_printf(&output_path,
+		"%s/alpha_pack_%04d%02d%02d_%02d%02d%02d.%s",
+		src->record_path,
+		t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
+		t->tm_hour, t->tm_min, t->tm_sec, extension);
+
+	obs_data_t *output_settings = obs_data_create();
+	obs_data_set_string(output_settings, "path", output_path.array);
+	dstr_free(&output_path);
+
+	src->output = obs_output_create("ffmpeg_muxer",
+		"alpha_packer_output", output_settings, NULL);
+	obs_data_release(output_settings);
+
+	if (!src->output)
+		return false;
+
+	/* Create and configure video encoder */
+	obs_data_t *enc_settings = configure_encoder_settings(
+		encoder_id, src->rate_control, src->bitrate, src->cqp,
+		out_width, out_height);
+
+	src->video_encoder = obs_video_encoder_create(encoder_id,
+		"alpha_packer_video_encoder", enc_settings, NULL);
+	obs_data_release(enc_settings);
+
+	if (!src->video_encoder)
+		return false;
+
+	if (frame_rate_divisor > 1) {
+		obs_encoder_set_frame_rate_divisor(src->video_encoder,
+			frame_rate_divisor);
+		blog(LOG_INFO, "[alpha_packer] Applied frame_rate_divisor=%u "
+		     "to encoder", frame_rate_divisor);
+	}
+
+	obs_encoder_set_video(src->video_encoder, src->view_video);
+
+	/* Create audio encoder */
+	obs_data_t *audio_settings = obs_data_create();
+	obs_data_set_int(audio_settings, "bitrate", 128);
+
+	src->audio_encoder = obs_audio_encoder_create("ffmpeg_aac",
+		"alpha_packer_audio_encoder", audio_settings, 0, NULL);
+	obs_data_release(audio_settings);
+
+	if (src->audio_encoder) {
+		obs_encoder_set_audio(src->audio_encoder, obs_get_audio());
+	} else {
+		blog(LOG_WARNING, "[alpha_packer] Failed to create audio encoder, recording will have no audio");
+	}
+
+	obs_output_set_video_encoder(src->output, src->video_encoder);
+	if (src->audio_encoder)
+		obs_output_set_audio_encoder(src->output,
+			src->audio_encoder, 0);
+
+	return true;
+}
+
+/* ============================================================================
  * Recording cleanup helper (#2: eliminates repeated cleanup code)
  * ============================================================================ */
 
@@ -773,130 +1356,34 @@ static void cleanup_recording_resources(struct alpha_packer_source_data *src)
 
 static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 {
-	if (src->recording || !src->record_path || !*src->record_path)
+	if (ap_atomic_load_long(&src->recording) ||
+	    !src->record_path || !*src->record_path)
 		return;
 
 	if (!src->target_source || src->width == 0 || src->height == 0)
 		return;
 
-	uint32_t base_width = src->width;
-	uint32_t base_height = src->height * 2; /* Packed height */
-	uint32_t out_width = base_width;
-	uint32_t out_height = base_height;
-
-	/* Apply output scale setting
-	 * 0=100%, 1=75%, 2=50%, 3=Auto (auto-scale for high resolution) */
-	int scale_mode = src->output_scale;
-	if (scale_mode == 3) {
-		uint64_t pixels = (uint64_t)out_width * out_height;
-		if (pixels > 8000000)
-			scale_mode = 2;
-		else if (pixels > 4000000)
-			scale_mode = 1;
-		else
-			scale_mode = 0;
-	}
-
-	if (scale_mode == 1) {
-		out_width = (out_width * 3) / 4;
-		out_height = (out_height * 3) / 4;
-		blog(LOG_INFO, "[alpha_packer] Output scaled to 75%%: %ux%u",
-		               out_width, out_height);
-	} else if (scale_mode == 2) {
-		out_width = out_width / 2;
-		out_height = out_height / 2;
-		blog(LOG_INFO, "[alpha_packer] Output scaled to 50%%: %ux%u",
-		               out_width, out_height);
-	}
-
-	/* Get main video info for fps */
 	struct obs_video_info ovi;
 	if (!obs_get_video_info(&ovi))
 		return;
 
+	/* Step 1: Calculate scaled output dimensions (#3) */
+	uint32_t out_width, out_height;
+	calculate_scaled_dimensions(src->width, src->height * 2,
+	                            src->output_scale, &out_width, &out_height);
+
+	/* Step 2: Resolve encoder with platform-specific fallback (#3) */
 	const char *encoder_id = src->encoder_id;
 	if (!encoder_id || !*encoder_id)
 		encoder_id = "obs_x264";
 
-#ifdef __APPLE__
-	if (is_h264_hw_encoder(encoder_id) && out_height > 2304) {
-		blog(LOG_WARNING, "[alpha_packer] H264 hardware encoder does not support "
-		                  "height %u, falling back to HEVC hardware encoder",
-		                  out_height);
-		encoder_id = "com.apple.videotoolbox.videoencoder.ave.hevc";
-	}
-#elif defined(_WIN32)
-	if (is_h264_encoder(encoder_id) && exceeds_h264_limits(out_width, out_height)) {
-		uint32_t macroblocks = calculate_h264_macroblocks(out_width, out_height);
-		blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u (%u macroblocks) exceeds "
-		                  "H.264 Level 6.2 limit (%u macroblocks)",
-		                  out_width, out_height, macroblocks, H264_LEVEL_62_MAX_MACROBLOCKS);
+	encoder_id = resolve_encoder_id(encoder_id, &out_width, &out_height);
+	if (!encoder_id)
+		return;
 
-		const char *fallback = get_windows_hevc_fallback_encoder();
-		if (fallback) {
-			blog(LOG_INFO, "[alpha_packer] Falling back to encoder: %s", fallback);
-			encoder_id = fallback;
-		} else {
-			blog(LOG_ERROR, "[alpha_packer] No suitable encoder found for resolution %ux%u. "
-			                "Please reduce source resolution or use HEVC/AV1 encoder.",
-			                out_width, out_height);
-			return;
-		}
-	}
-
-	if (is_h264_encoder(encoder_id) && strstr(encoder_id, "nvenc") != NULL) {
-		if (out_width > NVENC_H264_MAX_DIMENSION || out_height > NVENC_H264_MAX_DIMENSION) {
-			blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u exceeds NVENC H.264 max dimension (%u), "
-			                  "falling back to HEVC encoder",
-			                  out_width, out_height, NVENC_H264_MAX_DIMENSION);
-			const char *fallback = get_windows_hevc_fallback_encoder();
-			if (fallback) {
-				blog(LOG_INFO, "[alpha_packer] Falling back to encoder: %s", fallback);
-				encoder_id = fallback;
-			} else {
-				blog(LOG_ERROR, "[alpha_packer] No HEVC/AV1 encoder available for fallback");
-				return;
-			}
-		}
-	}
-
-	if (strstr(encoder_id, "nvenc") != NULL) {
-		if (out_height > NVENC_MAX_DIMENSION || out_width > NVENC_MAX_DIMENSION) {
-			blog(LOG_WARNING, "[alpha_packer] Resolution %ux%u exceeds NVENC max dimension (%u)",
-			                  out_width, out_height, NVENC_MAX_DIMENSION);
-
-			float scale = 1.0f;
-			if (out_height > NVENC_MAX_DIMENSION) {
-				scale = (float)NVENC_MAX_DIMENSION / (float)out_height;
-			}
-			if (out_width > NVENC_MAX_DIMENSION) {
-				float width_scale = (float)NVENC_MAX_DIMENSION / (float)out_width;
-				if (width_scale < scale)
-					scale = width_scale;
-			}
-
-			out_width = ((uint32_t)(out_width * scale)) & ~15;
-			out_height = ((uint32_t)(out_height * scale)) & ~15;
-
-			if (out_width < 256) out_width = 256;
-			if (out_height < 256) out_height = 256;
-
-			blog(LOG_INFO, "[alpha_packer] Auto-scaled to %ux%u to fit NVENC limits",
-			               out_width, out_height);
-		}
-	}
-#endif
-
-	/* For hardware encoders, align dimensions to 16 pixels */
-	bool is_hw_encoder = false;
-#ifdef __APPLE__
-	is_hw_encoder = is_videotoolbox_encoder(encoder_id);
-#elif defined(_WIN32)
-	is_hw_encoder = strstr(encoder_id, "nvenc") != NULL ||
-	                strstr(encoder_id, "qsv") != NULL ||
-	                strstr(encoder_id, "amf") != NULL;
-#endif
-	if (is_hw_encoder) {
+	/* Step 3: Align for hardware encoders (#3: via profile table) */
+	const encoder_profile_t *profile = find_encoder_profile(encoder_id);
+	if (profile->is_hardware) {
 		out_width = align_to_16(out_width);
 		out_height = align_to_16(out_height);
 	}
@@ -904,281 +1391,31 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 	src->output_width = out_width;
 	src->output_height = out_height;
 
-	/* --- Begin resource allocation (goto fail on error) (#2) --- */
-
-	src->record_view = obs_view_create();
-	if (!src->record_view)
+	/* Step 4: Set up pipeline (view, proxy, output, encoders) (#3) */
+	if (!setup_recording_pipeline(src, encoder_id, &ovi,
+	                              out_width, out_height))
 		goto fail;
 
-	src->proxy_source = obs_source_create_private("alpha_packer_proxy",
-		"alpha_packer_proxy_instance", NULL);
-	if (!src->proxy_source)
-		goto fail;
-
-	obs_view_set_source(src->record_view, 0, src->proxy_source);
-	obs_source_inc_active(src->proxy_source);
-	obs_source_inc_showing(src->proxy_source);
-
-	struct obs_video_info view_ovi = ovi;
-	view_ovi.base_width = out_width;
-	view_ovi.base_height = out_height;
-	view_ovi.output_width = out_width;
-	view_ovi.output_height = out_height;
-	view_ovi.gpu_conversion = true;
-
-	/* Determine frame rate divisor */
-	int fps_mode = src->fps_mode;
-	bool is_hw_enc = is_windows_hw_encoder(encoder_id) || is_videotoolbox_encoder(encoder_id);
-	uint32_t frame_rate_divisor = 1;
-
-	if (fps_mode == 0) {
-		uint64_t total_pixels = (uint64_t)out_width * out_height;
-		if (!is_hw_enc && total_pixels > 8000000 && ovi.fps_num > 30) {
-			frame_rate_divisor = 2;
-			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u with software encoder, "
-			               "using frame_rate_divisor=%u for ~%ufps",
-			               out_width, out_height, frame_rate_divisor, ovi.fps_num / frame_rate_divisor);
-		}
-	} else if (fps_mode == 1) {
-		if (ovi.fps_num >= 48) {
-			frame_rate_divisor = 2;
-		}
-		blog(LOG_INFO, "[alpha_packer] FPS mode set to 30fps, using frame_rate_divisor=%u",
-		               frame_rate_divisor);
-	}
-
-	src->view_video = obs_view_add2(src->record_view, &view_ovi);
-	if (!src->view_video)
-		goto fail;
-
-	/* Build output path with dstr to avoid fixed-size buffer overflow (#9) */
-	const char *extension = is_prores_encoder(encoder_id) ? "mov" : "mp4";
-	time_t now = time(NULL);
-	struct tm *t = localtime(&now);
-
-	struct dstr output_path;
-	dstr_init(&output_path);
-	dstr_printf(&output_path, "%s/alpha_pack_%04d%02d%02d_%02d%02d%02d.%s",
-		src->record_path,
-		t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
-		t->tm_hour, t->tm_min, t->tm_sec,
-		extension);
-
-	obs_data_t *output_settings = obs_data_create();
-	obs_data_set_string(output_settings, "path", output_path.array);
-	dstr_free(&output_path);
-
-	src->output = obs_output_create("ffmpeg_muxer", "alpha_packer_output",
-		output_settings, NULL);
-	obs_data_release(output_settings);
-
-	if (!src->output)
-		goto fail;
-
-	/* Create video encoder settings */
-	obs_data_t *encoder_settings = obs_data_create();
-
-	if (is_videotoolbox_encoder(encoder_id)) {
-		if (src->rate_control == 2) {
-			double quality = 1.0 - (src->cqp / 51.0);
-			obs_data_set_double(encoder_settings, "quality", quality);
-			obs_data_set_string(encoder_settings, "rate_control", "CRF");
-		} else if (src->rate_control == 1) {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "VBR");
-		} else {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "CBR");
-		}
-
-		obs_data_set_string(encoder_settings, "profile", "main");
-		obs_data_set_int(encoder_settings, "bframes", 0);
-		obs_data_set_int(encoder_settings, "keyint_sec", 2);
-
-		if (out_width * out_height > 1920 * 1080 * 2) {
-			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
-			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
-		}
-	} else if (is_amf_encoder(encoder_id)) {
-		uint64_t total_pixels = (uint64_t)out_width * out_height;
-
-		if (src->rate_control == 2) {
-			obs_data_set_int(encoder_settings, "cqp", src->cqp);
-			obs_data_set_string(encoder_settings, "rate_control", "CQP");
-		} else if (src->rate_control == 1) {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "VBR_LAT");
-		} else {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "CBR");
-		}
-
-		obs_data_set_string(encoder_settings, "profile", "main");
-		obs_data_set_int(encoder_settings, "bf", 0);
-		obs_data_set_int(encoder_settings, "keyint_sec", 2);
-
-		if (total_pixels > 8000000) {
-			obs_data_set_string(encoder_settings, "preset", "speed");
-			obs_data_set_string(encoder_settings, "usage", "ultralowlatency");
-			obs_data_set_bool(encoder_settings, "vbaq", false);
-			obs_data_set_bool(encoder_settings, "enforce_hrd", false);
-			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using AMF speed/ULL preset",
-			     out_width, out_height);
-		} else {
-			obs_data_set_string(encoder_settings, "preset", "balanced");
-			obs_data_set_string(encoder_settings, "usage", "lowlatency");
-		}
-
-		if (total_pixels > 1920 * 1080 * 2) {
-			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
-			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
-		}
-	} else if (is_qsv_encoder(encoder_id)) {
-		uint64_t total_pixels = (uint64_t)out_width * out_height;
-
-		if (src->rate_control == 2) {
-			obs_data_set_int(encoder_settings, "cqp", src->cqp);
-			obs_data_set_string(encoder_settings, "rate_control", "CQP");
-		} else if (src->rate_control == 1) {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "VBR");
-		} else {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "CBR");
-		}
-
-		obs_data_set_string(encoder_settings, "profile", "main");
-		obs_data_set_int(encoder_settings, "bf", 0);
-		obs_data_set_int(encoder_settings, "keyint_sec", 2);
-
-		if (total_pixels > 8000000) {
-			obs_data_set_int(encoder_settings, "target_usage", 7);
-			obs_data_set_bool(encoder_settings, "lookahead", false);
-			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using QSV speed preset (TU7)",
-			     out_width, out_height);
-		} else {
-			obs_data_set_int(encoder_settings, "target_usage", 4);
-		}
-
-		if (total_pixels > 1920 * 1080 * 2) {
-			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
-			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
-		}
-	} else if (strstr(encoder_id, "nvenc") != NULL) {
-		uint64_t total_pixels = (uint64_t)out_width * out_height;
-
-		if (src->rate_control == 2) {
-			obs_data_set_int(encoder_settings, "cqp", src->cqp);
-			obs_data_set_string(encoder_settings, "rate_control", "CQP");
-		} else if (src->rate_control == 1) {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "VBR");
-		} else {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "CBR");
-		}
-
-		obs_data_set_string(encoder_settings, "profile", "main");
-		obs_data_set_int(encoder_settings, "bf", 0);
-		obs_data_set_int(encoder_settings, "keyint_sec", 2);
-
-		if (total_pixels > 8000000) {
-			obs_data_set_string(encoder_settings, "preset", "p1");
-			obs_data_set_string(encoder_settings, "tune", "ull");
-			obs_data_set_string(encoder_settings, "multipass", "disabled");
-			obs_data_set_bool(encoder_settings, "lookahead", false);
-			obs_data_set_bool(encoder_settings, "psycho_aq", false);
-			obs_data_set_bool(encoder_settings, "adaptive_quantization", false);
-			blog(LOG_INFO, "[alpha_packer] High resolution %ux%u: using NVENC P1/ULL preset",
-			     out_width, out_height);
-		} else {
-			obs_data_set_string(encoder_settings, "preset", "p4");
-			obs_data_set_string(encoder_settings, "tune", "ll");
-		}
-
-		if (total_pixels > 1920 * 1080 * 2) {
-			int max_bitrate = src->bitrate > 0 ? src->bitrate * 2 : 50000;
-			obs_data_set_int(encoder_settings, "max_bitrate", max_bitrate);
-		}
-	} else if (is_prores_encoder(encoder_id)) {
-		/* ProRes: no rate control needed */
-	} else {
-		if (src->rate_control == 2) {
-			obs_data_set_int(encoder_settings, "crf", src->cqp);
-			obs_data_set_string(encoder_settings, "rate_control", "CRF");
-		} else if (src->rate_control == 1) {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "VBR");
-		} else {
-			obs_data_set_int(encoder_settings, "bitrate", src->bitrate);
-			obs_data_set_string(encoder_settings, "rate_control", "CBR");
-		}
-
-		uint64_t total_pixels = (uint64_t)out_width * out_height;
-
-		if (total_pixels > 8000000) {
-			obs_data_set_string(encoder_settings, "preset", "ultrafast");
-			obs_data_set_string(encoder_settings, "tune", "zerolatency");
-			obs_data_set_string(encoder_settings, "x264opts",
-				"bframes=0:ref=1:rc-lookahead=0:sync-lookahead=0:me=dia:subme=0:trellis=0");
-			blog(LOG_WARNING, "[alpha_packer] High resolution %ux%u with x264: using ultrafast preset. "
-			                  "Consider using NVENC/HEVC for better performance.", out_width, out_height);
-		} else if (total_pixels > 4000000) {
-			obs_data_set_string(encoder_settings, "preset", "superfast");
-			obs_data_set_string(encoder_settings, "tune", "zerolatency");
-		} else {
-			obs_data_set_string(encoder_settings, "preset", "veryfast");
-		}
-	}
-
-	src->video_encoder = obs_video_encoder_create(encoder_id,
-		"alpha_packer_video_encoder", encoder_settings, NULL);
-	obs_data_release(encoder_settings);
-
-	if (!src->video_encoder)
-		goto fail;
-
-	if (frame_rate_divisor > 1) {
-		obs_encoder_set_frame_rate_divisor(src->video_encoder, frame_rate_divisor);
-		blog(LOG_INFO, "[alpha_packer] Applied frame_rate_divisor=%u to encoder",
-		               frame_rate_divisor);
-	}
-
-	obs_encoder_set_video(src->video_encoder, src->view_video);
-
-	/* Create audio encoder */
-	obs_data_t *audio_settings = obs_data_create();
-	obs_data_set_int(audio_settings, "bitrate", 128);
-
-	src->audio_encoder = obs_audio_encoder_create("ffmpeg_aac",
-		"alpha_packer_audio_encoder", audio_settings, 0, NULL);
-	obs_data_release(audio_settings);
-
-	if (src->audio_encoder)
-		obs_encoder_set_audio(src->audio_encoder, obs_get_audio());
-
-	obs_output_set_video_encoder(src->output, src->video_encoder);
-	if (src->audio_encoder)
-		obs_output_set_audio_encoder(src->output, src->audio_encoder, 0);
-
-	/* Connect to output stop signal for async stop handling */
+	/* Step 5: Connect stop signal and start recording */
 	ap_atomic_set_long(&g_output_stopped, false);
-	signal_handler_t *handler = obs_output_get_signal_handler(src->output);
-	if (handler) {
-		signal_handler_connect(handler, "stop", on_output_stop, NULL);
+	{
+		signal_handler_t *handler =
+			obs_output_get_signal_handler(src->output);
+		if (handler)
+			signal_handler_connect(handler, "stop",
+			                       on_output_stop, NULL);
 	}
 
-	/* Start recording */
 	if (obs_output_start(src->output)) {
-		src->recording = true;
+		ap_atomic_set_long(&src->recording, true);
 		src->record_start_time = os_gettime_ns();
-		blog(LOG_INFO, "[alpha_packer] Recording started: %ux%u, encoder=%s",
-		     src->output_width, src->output_height, encoder_id);
-		return; /* success */
+		blog(LOG_INFO, "[alpha_packer] Recording started: %ux%u, "
+		     "encoder=%s", src->output_width, src->output_height,
+		     encoder_id);
+		return;
 	}
 
 	blog(LOG_ERROR, "[alpha_packer] Failed to start output");
-	/* fall through to fail */
 
 fail:
 	cleanup_recording_resources(src);
@@ -1188,11 +1425,11 @@ fail:
 
 static void alpha_source_stop_recording(struct alpha_packer_source_data *src)
 {
-	if (!src->recording)
+	if (!ap_atomic_load_long(&src->recording))
 		return;
 
 	ap_atomic_set_long(&g_stopping, true);
-	src->recording = false;
+	ap_atomic_set_long(&src->recording, false);
 
 	if (src->output) {
 		obs_output_signal_stop(src->output, 0); /* OBS_OUTPUT_SUCCESS = 0 */
@@ -1277,37 +1514,52 @@ EXPORT void alpha_packer_start_recording(const char *source_name,
                                           int output_scale,
                                           int fps_mode)
 {
-	/* Stop any existing recording */
-	if (g_recording_instance && g_recording_instance->recording) {
+	recording_mutex_lock();
+
+	/* Stop any existing recording and wait for full cleanup (C1 fix) */
+	if (g_recording_instance && ap_atomic_load_long(&g_recording_instance->recording)) {
 		alpha_source_stop_recording(g_recording_instance);
+		if (g_recording_instance->output)
+			obs_output_force_stop(g_recording_instance->output);
+		alpha_source_finish_stop(g_recording_instance);
 	}
 
 	/* Find or create recording instance */
 	if (!g_recording_instance) {
 		g_recording_instance = bzalloc(sizeof(*g_recording_instance));
 		if (!g_recording_instance)
-			return;
+			goto unlock;
 
-		char *effect_path = obs_module_file("alpha-packer.effect");
-		obs_enter_graphics();
-		g_recording_instance->effect = gs_effect_create_from_file(effect_path, NULL);
-		g_recording_instance->texrender = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
-		obs_leave_graphics();
-		bfree(effect_path);
-
-		if (!g_recording_instance->effect) {
+		/* (#2) Reuse effect from active Source instance if available,
+		 * avoiding duplicate GPU shader compilation and VRAM usage. */
+		if (g_active_source && g_active_source->effect) {
+			g_recording_instance->effect = g_active_source->effect;
+			g_recording_instance->param_image = g_active_source->param_image;
+			g_recording_instance->param_multiplier = g_active_source->param_multiplier;
+			g_recording_instance->owns_effect = false;
+		} else {
+			char *effect_path = obs_module_file("alpha-packer.effect");
 			obs_enter_graphics();
-			gs_texrender_destroy(g_recording_instance->texrender);
+			g_recording_instance->effect = gs_effect_create_from_file(effect_path, NULL);
 			obs_leave_graphics();
-			bfree(g_recording_instance);
-			g_recording_instance = NULL;
-			return;
+			bfree(effect_path);
+
+			if (!g_recording_instance->effect) {
+				bfree(g_recording_instance);
+				g_recording_instance = NULL;
+				goto unlock;
+			}
+
+			g_recording_instance->param_image = gs_effect_get_param_by_name(
+				g_recording_instance->effect, "image");
+			g_recording_instance->param_multiplier = gs_effect_get_param_by_name(
+				g_recording_instance->effect, "multiplier");
+			g_recording_instance->owns_effect = true;
 		}
 
-		g_recording_instance->param_image = gs_effect_get_param_by_name(
-			g_recording_instance->effect, "image");
-		g_recording_instance->param_multiplier = gs_effect_get_param_by_name(
-			g_recording_instance->effect, "multiplier");
+		obs_enter_graphics();
+		g_recording_instance->texrender = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+		obs_leave_graphics();
 	}
 
 	/* Set up source */
@@ -1324,14 +1576,14 @@ EXPORT void alpha_packer_start_recording(const char *source_name,
 	}
 
 	if (!g_recording_instance->target_source) {
-		return;
+		goto unlock;
 	}
 
 	g_recording_instance->width = obs_source_get_base_width(g_recording_instance->target_source);
 	g_recording_instance->height = obs_source_get_base_height(g_recording_instance->target_source);
 
 	if (g_recording_instance->width == 0 || g_recording_instance->height == 0) {
-		return;
+		goto unlock;
 	}
 
 	/* Set recording parameters */
@@ -1348,19 +1600,18 @@ EXPORT void alpha_packer_start_recording(const char *source_name,
 	g_recording_instance->fps_mode = fps_mode;
 
 	alpha_source_start_recording(g_recording_instance);
+
+unlock:
+	recording_mutex_unlock();
 }
 
-/* #4: Unified stop function - alpha_packer_begin_stop_recording delegates here */
 EXPORT void alpha_packer_stop_recording(void)
 {
-	if (g_recording_instance && g_recording_instance->recording) {
+	recording_mutex_lock();
+	if (g_recording_instance && ap_atomic_load_long(&g_recording_instance->recording)) {
 		alpha_source_stop_recording(g_recording_instance);
 	}
-}
-
-EXPORT void alpha_packer_begin_stop_recording(void)
-{
-	alpha_packer_stop_recording();
+	recording_mutex_unlock();
 }
 
 EXPORT bool alpha_packer_is_output_active(void)
@@ -1381,57 +1632,50 @@ EXPORT void alpha_packer_force_stop_output(void)
 
 EXPORT void alpha_packer_finish_stop_recording(void)
 {
+	recording_mutex_lock();
 	if (g_recording_instance) {
 		alpha_source_finish_stop(g_recording_instance);
 	}
+	recording_mutex_unlock();
 }
 
 EXPORT bool alpha_packer_is_recording(void)
 {
-	return g_recording_instance && g_recording_instance->recording;
+	return g_recording_instance && ap_atomic_load_long(&g_recording_instance->recording);
 }
 
-EXPORT uint64_t alpha_packer_get_record_time(void)
+/* (#4) Unified stats API - single call replaces 6 individual getters,
+ * reducing cross-module call overhead during the 100ms update timer. */
+EXPORT void alpha_packer_get_recording_stats(
+	struct alpha_packer_recording_stats *stats)
 {
-	if (!g_recording_instance || !g_recording_instance->recording)
-		return 0;
+	if (!stats)
+		return;
 
-	return os_gettime_ns() - g_recording_instance->record_start_time;
-}
+	memset(stats, 0, sizeof(*stats));
 
-EXPORT int alpha_packer_get_frames_dropped(void)
-{
-	if (!g_recording_instance || !g_recording_instance->output)
-		return 0;
-	return obs_output_get_frames_dropped(g_recording_instance->output);
-}
+	if (!g_recording_instance)
+		return;
 
-EXPORT int alpha_packer_get_output_total_frames(void)
-{
-	if (!g_recording_instance || !g_recording_instance->output)
-		return 0;
-	return obs_output_get_total_frames(g_recording_instance->output);
-}
+	if (ap_atomic_load_long(&g_recording_instance->recording))
+		stats->record_time_ns = os_gettime_ns() -
+			g_recording_instance->record_start_time;
 
-EXPORT uint64_t alpha_packer_get_total_bytes(void)
-{
-	if (!g_recording_instance || !g_recording_instance->output)
-		return 0;
-	return obs_output_get_total_bytes(g_recording_instance->output);
-}
+	if (g_recording_instance->output) {
+		stats->frames_dropped = obs_output_get_frames_dropped(
+			g_recording_instance->output);
+		stats->output_total_frames = obs_output_get_total_frames(
+			g_recording_instance->output);
+		stats->total_bytes = obs_output_get_total_bytes(
+			g_recording_instance->output);
+	}
 
-EXPORT uint32_t alpha_packer_get_skipped_frames(void)
-{
-	if (!g_recording_instance || !g_recording_instance->view_video)
-		return 0;
-	return video_output_get_skipped_frames(g_recording_instance->view_video);
-}
-
-EXPORT uint32_t alpha_packer_get_video_total_frames(void)
-{
-	if (!g_recording_instance || !g_recording_instance->view_video)
-		return 0;
-	return video_output_get_total_frames(g_recording_instance->view_video);
+	if (g_recording_instance->view_video) {
+		stats->skipped_frames = video_output_get_skipped_frames(
+			g_recording_instance->view_video);
+		stats->video_total_frames = video_output_get_total_frames(
+			g_recording_instance->view_video);
+	}
 }
 
 EXPORT const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
@@ -1459,6 +1703,16 @@ EXPORT const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
 	return NULL;
 }
 
+/* (#3) Exported for Dock: calculate output dimensions with scale applied.
+ * Takes raw source dimensions (pre-packing), applies 2x height and scale. */
+EXPORT void alpha_packer_calculate_output_dimensions(
+	uint32_t src_width, uint32_t src_height, int scale_mode,
+	uint32_t *out_width, uint32_t *out_height)
+{
+	calculate_scaled_dimensions(src_width, src_height * 2,
+	                            scale_mode, out_width, out_height);
+}
+
 /* ============================================================================
  * Module Entry Points
  * ============================================================================ */
@@ -1473,8 +1727,9 @@ static void frontend_event_callback(enum obs_frontend_event event, void *data)
 
 	if (event == OBS_FRONTEND_EVENT_PROFILE_CHANGING ||
 	    event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING) {
+		recording_mutex_lock();
 		if (g_recording_instance) {
-			if (g_recording_instance->recording) {
+			if (ap_atomic_load_long(&g_recording_instance->recording)) {
 				alpha_source_stop_recording(g_recording_instance);
 				if (g_recording_instance->output)
 					obs_output_force_stop(g_recording_instance->output);
@@ -1485,11 +1740,13 @@ static void frontend_event_callback(enum obs_frontend_event event, void *data)
 				g_recording_instance->target_source = NULL;
 			}
 		}
+		recording_mutex_unlock();
 	}
 }
 
 bool obs_module_load(void)
 {
+	recording_mutex_init();
 	obs_register_source(&alpha_packer_filter);
 	obs_register_source(&alpha_packer_source);
 	obs_register_source(&proxy_source_info);
@@ -1501,8 +1758,9 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	recording_mutex_lock();
 	if (g_recording_instance) {
-		if (g_recording_instance->recording) {
+		if (ap_atomic_load_long(&g_recording_instance->recording)) {
 			alpha_source_stop_recording(g_recording_instance);
 			if (g_recording_instance->output) {
 				obs_output_force_stop(g_recording_instance->output);
@@ -1514,8 +1772,10 @@ void obs_module_unload(void)
 			obs_source_release(g_recording_instance->target_source);
 
 		obs_enter_graphics();
-		gs_effect_destroy(g_recording_instance->effect);
+		if (g_recording_instance->owns_effect)
+			gs_effect_destroy(g_recording_instance->effect);
 		gs_texrender_destroy(g_recording_instance->texrender);
+		gs_texrender_destroy(g_recording_instance->cached_render);
 		obs_leave_graphics();
 
 		bfree(g_recording_instance->source_name);
@@ -1523,5 +1783,8 @@ void obs_module_unload(void)
 		bfree(g_recording_instance->encoder_id);
 		bfree(g_recording_instance);
 		g_recording_instance = NULL;
+		g_active_source = NULL;
 	}
+	recording_mutex_unlock();
+	recording_mutex_destroy();
 }
