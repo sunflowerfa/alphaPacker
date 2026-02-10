@@ -1513,52 +1513,105 @@ EXPORT void alpha_packer_start_recording(const char *source_name,
                                           int output_scale,
                                           int fps_mode)
 {
+	/* Phase 1: Stop any existing recording (under lock) */
 	recording_mutex_lock();
-
-	/* Stop any existing recording and wait for full cleanup (C1 fix) */
 	if (g_recording_instance && ap_atomic_load_long(&g_recording_instance->recording)) {
 		alpha_source_stop_recording(g_recording_instance);
 		if (g_recording_instance->output)
 			obs_output_force_stop(g_recording_instance->output);
 		alpha_source_finish_stop(g_recording_instance);
 	}
+	bool need_new_instance = (g_recording_instance == NULL);
+	bool can_reuse_effect = (!need_new_instance ||
+	                         (g_active_source && g_active_source->effect));
+	recording_mutex_unlock();
 
-	/* Find or create recording instance */
+	/* Phase 2: Create GPU resources OUTSIDE the mutex to avoid deadlock
+	 * with proxy_source_render which holds graphics context and waits
+	 * for recording_mutex. */
+	gs_effect_t *new_effect = NULL;
+	gs_eparam_t *new_param_image = NULL;
+	gs_eparam_t *new_param_multiplier = NULL;
+	gs_texrender_t *new_texrender = NULL;
+	bool new_owns_effect = false;
+
+	if (need_new_instance && !can_reuse_effect) {
+		char *effect_path = obs_module_file("alpha-packer.effect");
+		obs_enter_graphics();
+		new_effect = gs_effect_create_from_file(effect_path, NULL);
+		obs_leave_graphics();
+		bfree(effect_path);
+
+		if (!new_effect)
+			return;
+
+		new_param_image = gs_effect_get_param_by_name(new_effect, "image");
+		new_param_multiplier = gs_effect_get_param_by_name(new_effect, "multiplier");
+		new_owns_effect = true;
+	}
+
+	if (need_new_instance) {
+		obs_enter_graphics();
+		new_texrender = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+		obs_leave_graphics();
+	}
+
+	/* Phase 3: Re-acquire lock and set up recording instance */
+	recording_mutex_lock();
+
 	if (!g_recording_instance) {
 		g_recording_instance = bzalloc(sizeof(*g_recording_instance));
-		if (!g_recording_instance)
-			goto unlock;
+		if (!g_recording_instance) {
+			recording_mutex_unlock();
+			/* Cleanup pre-created GPU resources */
+			if (new_effect) {
+				obs_enter_graphics();
+				gs_effect_destroy(new_effect);
+				if (new_texrender)
+					gs_texrender_destroy(new_texrender);
+				obs_leave_graphics();
+			} else if (new_texrender) {
+				obs_enter_graphics();
+				gs_texrender_destroy(new_texrender);
+				obs_leave_graphics();
+			}
+			return;
+		}
 
-		/* (#2) Reuse effect from active Source instance if available,
-		 * avoiding duplicate GPU shader compilation and VRAM usage. */
+		/* Assign GPU resources */
 		if (g_active_source && g_active_source->effect) {
 			g_recording_instance->effect = g_active_source->effect;
 			g_recording_instance->param_image = g_active_source->param_image;
 			g_recording_instance->param_multiplier = g_active_source->param_multiplier;
 			g_recording_instance->owns_effect = false;
-		} else {
-			char *effect_path = obs_module_file("alpha-packer.effect");
-			obs_enter_graphics();
-			g_recording_instance->effect = gs_effect_create_from_file(effect_path, NULL);
-			obs_leave_graphics();
-			bfree(effect_path);
-
-			if (!g_recording_instance->effect) {
-				bfree(g_recording_instance);
-				g_recording_instance = NULL;
-				goto unlock;
+			/* Discard pre-created effect if we ended up reusing */
+			if (new_effect) {
+				obs_enter_graphics();
+				gs_effect_destroy(new_effect);
+				obs_leave_graphics();
+				new_effect = NULL;
 			}
-
-			g_recording_instance->param_image = gs_effect_get_param_by_name(
-				g_recording_instance->effect, "image");
-			g_recording_instance->param_multiplier = gs_effect_get_param_by_name(
-				g_recording_instance->effect, "multiplier");
-			g_recording_instance->owns_effect = true;
+		} else if (new_effect) {
+			g_recording_instance->effect = new_effect;
+			g_recording_instance->param_image = new_param_image;
+			g_recording_instance->param_multiplier = new_param_multiplier;
+			g_recording_instance->owns_effect = new_owns_effect;
+			new_effect = NULL; /* ownership transferred */
+		} else {
+			/* No effect available - shouldn't happen but handle gracefully */
+			bfree(g_recording_instance);
+			g_recording_instance = NULL;
+			recording_mutex_unlock();
+			if (new_texrender) {
+				obs_enter_graphics();
+				gs_texrender_destroy(new_texrender);
+				obs_leave_graphics();
+			}
+			return;
 		}
 
-		obs_enter_graphics();
-		g_recording_instance->texrender = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
-		obs_leave_graphics();
+		g_recording_instance->texrender = new_texrender;
+		new_texrender = NULL; /* ownership transferred */
 	}
 
 	/* Set up source */
