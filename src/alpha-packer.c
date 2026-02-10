@@ -1616,18 +1616,27 @@ EXPORT void alpha_packer_stop_recording(void)
 
 EXPORT bool alpha_packer_is_output_active(void)
 {
-	if (ap_atomic_load_long(&g_output_stopped))
+	recording_mutex_lock();
+	if (ap_atomic_load_long(&g_output_stopped)) {
+		recording_mutex_unlock();
 		return false;
-	if (!g_recording_instance || !g_recording_instance->output)
+	}
+	if (!g_recording_instance || !g_recording_instance->output) {
+		recording_mutex_unlock();
 		return false;
-	return obs_output_active(g_recording_instance->output);
+	}
+	bool active = obs_output_active(g_recording_instance->output);
+	recording_mutex_unlock();
+	return active;
 }
 
 EXPORT void alpha_packer_force_stop_output(void)
 {
+	recording_mutex_lock();
 	if (g_recording_instance && g_recording_instance->output) {
 		obs_output_force_stop(g_recording_instance->output);
 	}
+	recording_mutex_unlock();
 }
 
 EXPORT void alpha_packer_finish_stop_recording(void)
@@ -1641,7 +1650,10 @@ EXPORT void alpha_packer_finish_stop_recording(void)
 
 EXPORT bool alpha_packer_is_recording(void)
 {
-	return g_recording_instance && ap_atomic_load_long(&g_recording_instance->recording);
+	recording_mutex_lock();
+	bool rec = g_recording_instance && ap_atomic_load_long(&g_recording_instance->recording);
+	recording_mutex_unlock();
+	return rec;
 }
 
 /* (#4) Unified stats API - single call replaces 6 individual getters,
@@ -1654,8 +1666,12 @@ EXPORT void alpha_packer_get_recording_stats(
 
 	memset(stats, 0, sizeof(*stats));
 
-	if (!g_recording_instance)
+	recording_mutex_lock();
+
+	if (!g_recording_instance) {
+		recording_mutex_unlock();
 		return;
+	}
 
 	if (ap_atomic_load_long(&g_recording_instance->recording))
 		stats->record_time_ns = os_gettime_ns() -
@@ -1676,6 +1692,8 @@ EXPORT void alpha_packer_get_recording_stats(
 		stats->video_total_frames = video_output_get_total_frames(
 			g_recording_instance->view_video);
 	}
+
+	recording_mutex_unlock();
 }
 
 EXPORT const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
@@ -1774,8 +1792,10 @@ void obs_module_unload(void)
 		obs_enter_graphics();
 		if (g_recording_instance->owns_effect)
 			gs_effect_destroy(g_recording_instance->effect);
-		gs_texrender_destroy(g_recording_instance->texrender);
-		gs_texrender_destroy(g_recording_instance->cached_render);
+		if (g_recording_instance->texrender)
+			gs_texrender_destroy(g_recording_instance->texrender);
+		if (g_recording_instance->cached_render)
+			gs_texrender_destroy(g_recording_instance->cached_render);
 		obs_leave_graphics();
 
 		bfree(g_recording_instance->source_name);

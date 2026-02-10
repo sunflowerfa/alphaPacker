@@ -45,6 +45,9 @@ float4 PSAlphaPacker(VertData v_in) : TARGET
 
 	float4 rgba = image.Sample(textureSampler, sample_uv);
 
+	/* Apply HDR brightness mapping (SDR: multiplier=1.0, no change) */
+	rgba.rgb *= multiplier;
+
 	/*
 	 * Branchless output selection (#5):
 	 *   Top half (is_bottom=0): original RGBA

@@ -9,7 +9,13 @@
 
 set -e
 
+# M12: Check cmake exists
+command -v cmake >/dev/null 2>&1 || { echo "Error: cmake is required but not found. Install it first."; exit 1; }
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# H7: Extract version from CMakeLists.txt
+VERSION=$(grep "^project(" "$SCRIPT_DIR/CMakeLists.txt" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "1.0.0")
 BUILD_DIR="${SCRIPT_DIR}/build"
 OBS_APP_PATH="${OBS_APP_PATH:-/Applications/OBS.app}"
 INSTALL_DIR="$HOME/Library/Application Support/obs-studio/plugins"
@@ -34,7 +40,7 @@ cmake .. \
     -DOBS_APP_PATH="$OBS_APP_PATH"
 
 # Build
-cmake --build . --config Release
+cmake --build . --config Release --parallel
 
 echo ""
 echo "=== Build Complete ==="
@@ -65,7 +71,7 @@ if [ "$1" = "install" ]; then
         cp obs-alpha-packer "$PLUGIN_DIR/MacOS/obs-alpha-packer"
 
         # Create Info.plist
-        cat > "$PLUGIN_DIR/Info.plist" << 'EOF'
+        cat > "$PLUGIN_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -79,7 +85,7 @@ if [ "$1" = "install" ]; then
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleVersion</key>
-    <string>1.0.0</string>
+    <string>$VERSION</string>
 </dict>
 </plist>
 EOF

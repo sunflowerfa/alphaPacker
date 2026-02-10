@@ -70,6 +70,15 @@ extern "C" {
 	        uint32_t *out_width, uint32_t *out_height);
 }
 
+static const char *STYLE_RECORD_IDLE =
+	"QPushButton { background-color: #1e90ff; color: white; font-weight: bold; border-radius: 5px; }"
+	"QPushButton:hover { background-color: #4169e1; }"
+	"QPushButton:pressed { background-color: #0000cd; }";
+static const char *STYLE_RECORD_ACTIVE =
+	"QPushButton { background-color: #dc3545; color: white; font-weight: bold; border-radius: 5px; }"
+	"QPushButton:hover { background-color: #c82333; }"
+	"QPushButton:pressed { background-color: #bd2130; }";
+
 // Source enumeration callback (used for both sources and scenes)
 static bool enum_sources_proc(void *data, obs_source_t *source)
 {
@@ -105,6 +114,7 @@ static void source_signal_callback(void *data, calldata_t *cd)
 	UNUSED_PARAMETER(cd);
 	AlphaPackerDock *dock = static_cast<AlphaPackerDock*>(data);
 	if (dock) {
+		if (dock->m_destroyed.load()) return;
 		dock->notifySourceChanged();
 	}
 }
@@ -147,6 +157,8 @@ AlphaPackerDock::AlphaPackerDock(QWidget *parent)
 
 AlphaPackerDock::~AlphaPackerDock()
 {
+	m_destroyed.store(true);
+
 	// Unregister signal handlers
 	signal_handler_t *handler = obs_get_signal_handler();
 	if (handler) {
@@ -376,11 +388,7 @@ void AlphaPackerDock::setupUI()
 	// Record button
 	recordButton = new QPushButton(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.StartRecord")));
 	recordButton->setMinimumHeight(40);
-	recordButton->setStyleSheet(
-		"QPushButton { background-color: #1e90ff; color: white; font-weight: bold; border-radius: 5px; }"
-		"QPushButton:hover { background-color: #4169e1; }"
-		"QPushButton:pressed { background-color: #0000cd; }"
-	);
+	recordButton->setStyleSheet(STYLE_RECORD_IDLE);
 	connect(recordButton, &QPushButton::clicked, this, &AlphaPackerDock::onRecordButtonClicked);
 	mainLayout->addWidget(recordButton);
 
@@ -600,11 +608,7 @@ void AlphaPackerDock::setRecordingState(bool recording)
 
 	if (recording) {
 		recordButton->setText(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.StopRecord")));
-		recordButton->setStyleSheet(
-			"QPushButton { background-color: #dc3545; color: white; font-weight: bold; border-radius: 5px; }"
-			"QPushButton:hover { background-color: #c82333; }"
-			"QPushButton:pressed { background-color: #bd2130; }"
-		);
+		recordButton->setStyleSheet(STYLE_RECORD_ACTIVE);
 		statusLabel->setText(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Recording")));
 		recordingIndicator->setStyleSheet("background-color: #dc3545; border-radius: 8px;");
 		healthIndicator->setStyleSheet("background-color: #28a745; border-radius: 8px;"); // green
@@ -618,36 +622,24 @@ void AlphaPackerDock::setRecordingState(bool recording)
 		statsSkippedFrames->setText("-");
 		statsFileSize->setText("-");
 		statsBitrate->setText("-");
-
-		// Disable settings while recording
-		QWidget *settingsWidgets[] = {
-			sourceCombo, outputPathEdit, browseButton,
-			encoderCombo, rateControlCombo, bitrateSpinBox,
-			cqpSpinBox, outputScaleCombo, fpsModeCombo
-		};
-		for (auto *w : settingsWidgets)
-			w->setEnabled(false);
 	} else {
 		recordButton->setText(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.StartRecord")));
-		recordButton->setStyleSheet(
-			"QPushButton { background-color: #1e90ff; color: white; font-weight: bold; border-radius: 5px; }"
-			"QPushButton:hover { background-color: #4169e1; }"
-			"QPushButton:pressed { background-color: #0000cd; }"
-		);
+		recordButton->setStyleSheet(STYLE_RECORD_IDLE);
 		statusLabel->setText(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.Stopped")));
 		recordingIndicator->setStyleSheet("background-color: gray; border-radius: 8px;");
 		healthIndicator->setStyleSheet("background-color: gray; border-radius: 8px;"); // gray
 		updateTimer->stop();
 		timeLabel->setText("00:00:00");
+	}
 
-		// Enable settings
-		QWidget *settingsWidgets[] = {
-			sourceCombo, outputPathEdit, browseButton,
-			encoderCombo, rateControlCombo, bitrateSpinBox,
-			cqpSpinBox, outputScaleCombo, fpsModeCombo
-		};
-		for (auto *w : settingsWidgets)
-			w->setEnabled(true);
+	// Toggle settings widgets enabled state
+	QWidget *settingsWidgets[] = {
+		sourceCombo, outputPathEdit, browseButton,
+		encoderCombo, rateControlCombo, bitrateSpinBox,
+		cqpSpinBox, outputScaleCombo, fpsModeCombo
+	};
+	for (auto *w : settingsWidgets) {
+		if (w) w->setEnabled(!recording);
 	}
 }
 
@@ -815,6 +807,8 @@ void AlphaPackerDock::saveSettings()
 	if (!config)
 		return;
 
+	/* Safe: C++ guarantees temporaries live until end of full-expression,
+	 * and config_set_string internally copies the string via bstrdup. */
 	config_set_string(config, "AlphaPacker", "SourceName",
 		sourceCombo->currentData().toString().toUtf8().constData());
 	config_set_string(config, "AlphaPacker", "OutputPath",
@@ -832,7 +826,10 @@ void AlphaPackerDock::saveSettings()
 	config_set_int(config, "AlphaPacker", "FpsMode",
 		fpsModeCombo->currentData().toInt());
 
-	config_save(config);
+	int ret = config_save(config);
+	if (ret != 0) {
+		blog(LOG_WARNING, "[Alpha Packer] Failed to save config (error: %d)", ret);
+	}
 }
 
 void AlphaPackerDock::checkStopComplete()
@@ -855,6 +852,7 @@ void AlphaPackerDock::checkStopComplete()
 	// Timeout after 5 seconds (100 * 50ms) (#11)
 	if (stopCheckCount >= 100) {
 		stopCheckTimer->stop();
+		blog(LOG_WARNING, "[Alpha Packer] Recording stop timed out, force stopping. Output file may be corrupted.");
 
 		// Force stop output first, then finish cleanup
 		alpha_packer_force_stop_output();
@@ -878,5 +876,9 @@ extern "C" void alpha_packer_create_dock(void)
 	const char *dockId = "alpha-packer-dock";
 	const char *dockTitle = obs_module_text("AlphaPacker.Dock.Title");
 
-	obs_frontend_add_dock_by_id(dockId, dockTitle, dockContent);
+	if (!obs_frontend_add_dock_by_id(dockId, dockTitle, dockContent)) {
+		delete dockContent;
+		blog(LOG_ERROR, "[Alpha Packer] Failed to create dock");
+		return;
+	}
 }

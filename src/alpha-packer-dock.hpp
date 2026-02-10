@@ -16,6 +16,7 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QGroupBox>
+#include <atomic>
 
 class AlphaPackerDock : public QWidget {
 	Q_OBJECT
@@ -48,45 +49,46 @@ private:
 	void saveSettings();
 
 	// UI elements
-	QComboBox *sourceCombo;       // Source selection
-	QPushButton *recordButton;    // Record button
-	QLabel *statusLabel;          // Status label (Recording/Stopped)
-	QLabel *timeLabel;            // Duration display (00:00:00)
-	QLabel *recordingIndicator;   // Red dot indicator
+	QComboBox *sourceCombo = nullptr;       // Source selection
+	QPushButton *recordButton = nullptr;    // Record button
+	QLabel *statusLabel = nullptr;          // Status label (Recording/Stopped)
+	QLabel *timeLabel = nullptr;            // Duration display (00:00:00)
+	QLabel *recordingIndicator = nullptr;   // Red dot indicator
 
 	// Settings section
-	QLineEdit *outputPathEdit;    // Output path
-	QPushButton *browseButton;    // Browse button
-	QComboBox *encoderCombo;      // Encoder selection
-	QComboBox *rateControlCombo;  // Rate control
-	QComboBox *outputScaleCombo;  // Output scale
-	QComboBox *fpsModeCombo;      // FPS mode
-	QSpinBox *bitrateSpinBox;     // Bitrate
-	QSpinBox *cqpSpinBox;         // CQP value
-	QLabel *bitrateLabel;         // Bitrate label
-	QLabel *cqpLabel;             // CQP label
+	QLineEdit *outputPathEdit = nullptr;    // Output path
+	QPushButton *browseButton = nullptr;    // Browse button
+	QComboBox *encoderCombo = nullptr;      // Encoder selection
+	QComboBox *rateControlCombo = nullptr;  // Rate control
+	QComboBox *outputScaleCombo = nullptr;  // Output scale
+	QComboBox *fpsModeCombo = nullptr;      // FPS mode
+	QSpinBox *bitrateSpinBox = nullptr;     // Bitrate
+	QSpinBox *cqpSpinBox = nullptr;         // CQP value
+	QLabel *bitrateLabel = nullptr;         // Bitrate label
+	QLabel *cqpLabel = nullptr;             // CQP label
 
 	// Stats section (方案 B+C)
-	QLabel *healthIndicator;        // Health indicator light (green/yellow/red)
-	QGroupBox *statsGroup;          // Collapsible stats panel
-	QLabel *statsOutputFrames;      // Output frames: x / y (xx.x%)
-	QLabel *statsDroppedFrames;     // Encoder dropped frames
-	QLabel *statsSkippedFrames;     // Render skipped frames
-	QLabel *statsFileSize;          // Output file size
-	QLabel *statsBitrate;           // Actual bitrate
+	QLabel *healthIndicator = nullptr;        // Health indicator light (green/yellow/red)
+	QGroupBox *statsGroup = nullptr;          // Collapsible stats panel
+	QLabel *statsOutputFrames = nullptr;      // Output frames: x / y (xx.x%)
+	QLabel *statsDroppedFrames = nullptr;     // Encoder dropped frames
+	QLabel *statsSkippedFrames = nullptr;     // Render skipped frames
+	QLabel *statsFileSize = nullptr;          // Output file size
+	QLabel *statsBitrate = nullptr;           // Actual bitrate
 
 	// Timers
-	QTimer *updateTimer;
-	QTimer *stopCheckTimer;
+	QTimer *updateTimer = nullptr;
+	QTimer *stopCheckTimer = nullptr;
 
 	// State
-	bool isRecording;
-	bool isStopping;
-	int stopCheckCount;
+	bool isRecording = false;
+	bool isStopping = false;
+	int stopCheckCount = 0;
+	std::atomic<bool> m_destroyed{false};
 
 	// Stats state
-	uint64_t lastBytes;
-	uint64_t lastBytesTime;
+	uint64_t lastBytes = 0;
+	uint64_t lastBytesTime = 0;
 };
 
 // C interface for creating dock from C code

@@ -4,6 +4,9 @@ project(obs-alpha-packer VERSION 1.5.1)
 
 set(PLUGIN_NAME "obs-alpha-packer")
 
+# Get current year for copyright
+string(TIMESTAMP CURRENT_YEAR "%Y")
+
 # Enable C++17 for Qt
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,12 +68,21 @@ if(NOT OBS_SOURCE_DIR)
             if(EXISTS "${OBS_DIR}/include/obs")
                 set(OBS_INCLUDE_DIR "${OBS_DIR}/include")
                 set(OBS_LIB_DIR "${OBS_DIR}/lib")
-                set(OBS_BIN_DIR "${OBS_DIR}/bin/64bit")
+                # OBS 30+ uses bin/ instead of bin/64bit/
+                if(EXISTS "${OBS_DIR}/bin/64bit")
+                    set(OBS_BIN_DIR "${OBS_DIR}/bin/64bit")
+                elseif(EXISTS "${OBS_DIR}/bin")
+                    set(OBS_BIN_DIR "${OBS_DIR}/bin")
+                endif()
             # Check if it's OBS source build
             elseif(EXISTS "${OBS_DIR}/libobs")
                 set(OBS_INCLUDE_DIR "${OBS_DIR}/libobs")
                 set(OBS_LIB_DIR "${OBS_DIR}/build/libobs/Release")
-                set(OBS_BIN_DIR "${OBS_DIR}/build/rundir/Release/bin/64bit")
+                if(EXISTS "${OBS_DIR}/build/rundir/Release/bin/64bit")
+                    set(OBS_BIN_DIR "${OBS_DIR}/build/rundir/Release/bin/64bit")
+                elseif(EXISTS "${OBS_DIR}/build/rundir/Release/bin")
+                    set(OBS_BIN_DIR "${OBS_DIR}/build/rundir/Release/bin")
+                endif()
             endif()
         else()
             # Try common installation paths
@@ -82,15 +94,24 @@ if(NOT OBS_SOURCE_DIR)
                 if(EXISTS "${_path}/include/obs")
                     set(OBS_INCLUDE_DIR "${_path}/include")
                     set(OBS_LIB_DIR "${_path}/lib")
-                    set(OBS_BIN_DIR "${_path}/bin/64bit")
+                    # OBS 30+ uses bin/ instead of bin/64bit/
+                    if(EXISTS "${_path}/bin/64bit")
+                        set(OBS_BIN_DIR "${_path}/bin/64bit")
+                    elseif(EXISTS "${_path}/bin")
+                        set(OBS_BIN_DIR "${_path}/bin")
+                    endif()
                     break()
                 endif()
             endforeach()
         endif()
     endif()
 
-    set(OBS_INCLUDE_DIR "${OBS_INCLUDE_DIR}" CACHE PATH "OBS include directory")
-    set(OBS_LIB_DIR "${OBS_LIB_DIR}" CACHE PATH "OBS library directory")
+    if(OBS_INCLUDE_DIR)
+        set(OBS_INCLUDE_DIR "${OBS_INCLUDE_DIR}" CACHE PATH "OBS include directory")
+    endif()
+    if(OBS_LIB_DIR)
+        set(OBS_LIB_DIR "${OBS_LIB_DIR}" CACHE PATH "OBS library directory")
+    endif()
 endif()
 
 # ============================================================================
@@ -168,15 +189,21 @@ else()
                 "Please set OBS_APP_PATH to a valid OBS.app location")
         endif()
 
-        # macOS: Link against OBS's bundled Qt frameworks at runtime
+        # macOS: Link against libobs and frontend API
         target_link_libraries(${PLUGIN_NAME} PRIVATE
             "-F${OBS_LIB_DIR}"
             "-framework libobs"
-            "-framework QtWidgets"
-            "-framework QtGui"
-            "-framework QtCore"
             "${OBS_LIB_DIR}/obs-frontend-api.dylib"
         )
+
+        # Link Qt frameworks only if Qt6 is found
+        if(Qt6_FOUND)
+            target_link_libraries(${PLUGIN_NAME} PRIVATE
+                "-framework QtWidgets"
+                "-framework QtGui"
+                "-framework QtCore"
+            )
+        endif()
 
         # Set bundle properties
         set_target_properties(${PLUGIN_NAME} PROPERTIES
@@ -274,17 +301,19 @@ if(OS_MACOS)
             "$<TARGET_BUNDLE_CONTENT_DIR:${PLUGIN_NAME}>/Resources/alpha-packer.effect"
         COMMAND ${CMAKE_COMMAND} -E make_directory
             "$<TARGET_BUNDLE_CONTENT_DIR:${PLUGIN_NAME}>/Resources/locale"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/data/locale/en-US.ini"
-            "$<TARGET_BUNDLE_CONTENT_DIR:${PLUGIN_NAME}>/Resources/locale/en-US.ini"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/data/locale/zh-CN.ini"
-            "$<TARGET_BUNDLE_CONTENT_DIR:${PLUGIN_NAME}>/Resources/locale/zh-CN.ini"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/data/locale/ja-JP.ini"
-            "$<TARGET_BUNDLE_CONTENT_DIR:${PLUGIN_NAME}>/Resources/locale/ja-JP.ini"
         COMMENT "Copying plugin data files to bundle"
     )
+
+    # Copy all locale files automatically
+    file(GLOB LOCALE_FILES "${CMAKE_SOURCE_DIR}/data/locale/*.ini")
+    foreach(LOCALE_FILE ${LOCALE_FILES})
+        get_filename_component(LOCALE_NAME ${LOCALE_FILE} NAME)
+        add_custom_command(TARGET ${PLUGIN_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${LOCALE_FILE}"
+                "$<TARGET_BUNDLE_CONTENT_DIR:${PLUGIN_NAME}>/Resources/locale/${LOCALE_NAME}"
+        )
+    endforeach()
 
 elseif(OS_WINDOWS)
     # Windows: Install to obs-plugins structure
@@ -325,8 +354,13 @@ endif()
 
 message(STATUS "")
 message(STATUS "=== OBS Alpha Packer Configuration ===")
-message(STATUS "Version: ${PROJECT_VERSION}")
-message(STATUS "Platform: ${CMAKE_SYSTEM_NAME}")
-message(STATUS "OBS Include: ${OBS_INCLUDE_DIR}")
-message(STATUS "OBS Library: ${OBS_LIB_DIR}")
+message(STATUS "  Version:        ${PROJECT_VERSION}")
+message(STATUS "  Platform:       ${CMAKE_SYSTEM_NAME}")
+message(STATUS "  OBS Include:    ${OBS_INCLUDE_DIR}")
+message(STATUS "  OBS Library:    ${OBS_LIB_DIR}")
+message(STATUS "  Qt6 Found:      ${Qt6_FOUND}")
+message(STATUS "  Build Type:     ${CMAKE_BUILD_TYPE}")
+message(STATUS "  C Compiler:     ${CMAKE_C_COMPILER_ID}")
+message(STATUS "  CXX Compiler:   ${CMAKE_CXX_COMPILER_ID}")
+message(STATUS "  Dock Panel:     ${Qt6_FOUND}")
 message(STATUS "")

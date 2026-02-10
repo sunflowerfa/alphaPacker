@@ -24,6 +24,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# M12: Check cmake exists
+if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+    Write-Error "cmake is required but not found. Please install CMake first."
+    exit 1
+}
+
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BuildDir = Join-Path $ScriptDir "build"
 
@@ -36,7 +42,10 @@ function Find-OBS {
     )
 
     foreach ($path in $searchPaths) {
+        # OBS < 30 uses bin\64bit\, OBS 30+ uses bin\
         if (Test-Path "$path\bin\64bit\obs64.exe") {
+            return $path
+        } elseif (Test-Path "$path\bin\obs64.exe") {
             return $path
         }
     }
@@ -73,6 +82,11 @@ try {
         # Try VS 2019 if 2022 not found
         Write-Host "Trying Visual Studio 2019..." -ForegroundColor Yellow
         cmake .. -G "Visual Studio 16 2019" -A x64 -DOBS_DIR="$OBSPath"
+
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "CMake configuration failed with both VS 2022 and VS 2019"
+            exit 1
+        }
     }
 
     # Build
@@ -93,22 +107,16 @@ try {
         Write-Host ""
         Write-Host "=== Installing ===" -ForegroundColor Cyan
 
-        # Use official recommended path: C:\ProgramData\obs-studio\plugins
-        $PluginDir = "$env:ProgramData\obs-studio\plugins\obs-alpha-packer"
+        # Check for admin privileges to determine install location
+        $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ($isAdmin) {
+            $PluginDir = "$env:ProgramData\obs-studio\plugins\obs-alpha-packer"
+        } else {
+            $PluginDir = "$env:APPDATA\obs-studio\plugins\obs-alpha-packer"
+            Write-Host "Installing to user directory (no admin privileges): $PluginDir"
+        }
         $BinDir = Join-Path $PluginDir "bin\64bit"
         $DataDir = Join-Path $PluginDir "data"
-
-        # Check for admin privileges (required for ProgramData)
-        $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-        if (-not $isAdmin) {
-            Write-Host ""
-            Write-Warning "Installing to system location requires Administrator privileges."
-            Write-Host "Please run PowerShell as Administrator and try again." -ForegroundColor Yellow
-            Write-Host ""
-            Write-Host "Alternatively, you can manually copy files to:" -ForegroundColor Gray
-            Write-Host "  $PluginDir" -ForegroundColor Gray
-            exit 1
-        }
 
         # Create directories
         New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
