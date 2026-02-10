@@ -27,6 +27,7 @@ public:
 
 	// Source change notification (called from signal handler)
 	void notifySourceChanged();
+	bool isDestroying() const { return m_destroying.load(); }
 
 signals:
 	void sourceListNeedsRefresh();

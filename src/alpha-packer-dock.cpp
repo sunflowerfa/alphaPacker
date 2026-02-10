@@ -104,7 +104,7 @@ static void source_signal_callback(void *data, calldata_t *cd)
 {
 	UNUSED_PARAMETER(cd);
 	AlphaPackerDock *dock = static_cast<AlphaPackerDock*>(data);
-	if (dock && !dock->m_destroying.load()) {
+	if (dock && !dock->isDestroying()) {
 		dock->notifySourceChanged();
 	}
 }
