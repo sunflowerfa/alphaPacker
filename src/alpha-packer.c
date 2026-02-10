@@ -841,8 +841,7 @@ typedef struct encoder_profile {
 	encoder_configure_fn configure; /* NULL = no config needed (e.g. ProRes) */
 } encoder_profile_t;
 
-/* Forward declarations for profile table */
-static const encoder_profile_t encoder_profiles[];
+/* Forward declaration for profile lookup */
 static const encoder_profile_t *find_encoder_profile(const char *encoder_id);
 
 /* Shared: set common hardware encoder properties */
