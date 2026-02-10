@@ -84,7 +84,11 @@ private:
 	bool isRecording = false;
 	bool isStopping = false;
 	int stopCheckCount = 0;
+
+public:
 	std::atomic<bool> m_destroyed{false};
+
+private:
 
 	// Stats state
 	uint64_t lastBytes = 0;
