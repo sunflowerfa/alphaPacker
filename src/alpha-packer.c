@@ -54,6 +54,7 @@ static CRITICAL_SECTION g_recording_mutex;
 #define recording_mutex_destroy() DeleteCriticalSection(&g_recording_mutex)
 #define recording_mutex_lock()    EnterCriticalSection(&g_recording_mutex)
 #define recording_mutex_unlock()  LeaveCriticalSection(&g_recording_mutex)
+#define recording_mutex_trylock() TryEnterCriticalSection(&g_recording_mutex)
 #else
 #include <pthread.h>
 static pthread_mutex_t g_recording_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -61,6 +62,7 @@ static pthread_mutex_t g_recording_mutex = PTHREAD_MUTEX_INITIALIZER;
 #define recording_mutex_destroy() pthread_mutex_destroy(&g_recording_mutex)
 #define recording_mutex_lock()    pthread_mutex_lock(&g_recording_mutex)
 #define recording_mutex_unlock()  pthread_mutex_unlock(&g_recording_mutex)
+#define recording_mutex_trylock() (pthread_mutex_trylock(&g_recording_mutex) == 0)
 #endif
 
 OBS_DECLARE_MODULE()
@@ -460,7 +462,8 @@ static void proxy_source_destroy(void *data)
 static uint32_t proxy_source_get_width(void *data)
 {
 	UNUSED_PARAMETER(data);
-	recording_mutex_lock();
+	if (!recording_mutex_trylock())
+		return 0;
 	uint32_t w = 0;
 	if (g_recording_instance && g_recording_instance->output_width > 0)
 		w = g_recording_instance->output_width;
@@ -473,7 +476,8 @@ static uint32_t proxy_source_get_width(void *data)
 static uint32_t proxy_source_get_height(void *data)
 {
 	UNUSED_PARAMETER(data);
-	recording_mutex_lock();
+	if (!recording_mutex_trylock())
+		return 0;
 	uint32_t h = 0;
 	if (g_recording_instance && g_recording_instance->output_height > 0)
 		h = g_recording_instance->output_height;
@@ -488,7 +492,14 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(effect);
 
-	recording_mutex_lock();
+	/* Use trylock to avoid deadlock with UI thread.
+	 * The UI thread may hold recording_mutex while calling OBS APIs
+	 * that internally acquire the graphics context (held by this
+	 * render thread). Using trylock means we simply skip rendering
+	 * this frame if the mutex is contended — no visual impact since
+	 * the recording pipeline is being set up/torn down anyway. */
+	if (!recording_mutex_trylock())
+		return;
 
 	if (!g_recording_instance || !g_recording_instance->target_source) {
 		recording_mutex_unlock();
@@ -1651,7 +1662,19 @@ EXPORT void alpha_packer_start_recording(const char *source_name,
 	g_recording_instance->output_scale = output_scale;
 	g_recording_instance->fps_mode = fps_mode;
 
+	/* IMPORTANT: Release the mutex BEFORE calling alpha_source_start_recording().
+	 * That function calls setup_recording_pipeline() -> obs_view_add2(),
+	 * obs_source_create_private(), etc., which internally acquire the OBS
+	 * graphics context. If we hold recording_mutex here, we deadlock with
+	 * proxy_source_render() which holds graphics context and waits for
+	 * recording_mutex (AB-BA deadlock).
+	 *
+	 * proxy_source_render() uses trylock, so it safely skips frames while
+	 * we are setting up the pipeline. The g_recording_instance pointer
+	 * itself is stable here (only modified on this UI thread). */
+	recording_mutex_unlock();
 	alpha_source_start_recording(g_recording_instance);
+	return;
 
 unlock:
 	recording_mutex_unlock();
