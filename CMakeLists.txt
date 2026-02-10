@@ -168,15 +168,20 @@ else()
                 "Please set OBS_APP_PATH to a valid OBS.app location")
         endif()
 
-        # macOS: Link against OBS's bundled Qt frameworks at runtime
+        # macOS: Link against OBS core libraries (always needed)
         target_link_libraries(${PLUGIN_NAME} PRIVATE
             "-F${OBS_LIB_DIR}"
             "-framework libobs"
-            "-framework QtWidgets"
-            "-framework QtGui"
-            "-framework QtCore"
             "${OBS_LIB_DIR}/obs-frontend-api.dylib"
         )
+        # Qt frameworks (only when Qt is available)
+        if(Qt6_FOUND)
+            target_link_libraries(${PLUGIN_NAME} PRIVATE
+                "-framework QtWidgets"
+                "-framework QtGui"
+                "-framework QtCore"
+            )
+        endif()
 
         # Set bundle properties
         set_target_properties(${PLUGIN_NAME} PROPERTIES

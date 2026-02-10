@@ -16,6 +16,7 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QGroupBox>
+#include <atomic>
 
 class AlphaPackerDock : public QWidget {
 	Q_OBJECT
@@ -80,6 +81,7 @@ private:
 	QTimer *stopCheckTimer;
 
 	// State
+	std::atomic<bool> m_destroying{false};
 	bool isRecording;
 	bool isStopping;
 	int stopCheckCount;

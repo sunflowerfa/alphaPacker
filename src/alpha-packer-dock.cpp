@@ -104,7 +104,7 @@ static void source_signal_callback(void *data, calldata_t *cd)
 {
 	UNUSED_PARAMETER(cd);
 	AlphaPackerDock *dock = static_cast<AlphaPackerDock*>(data);
-	if (dock) {
+	if (dock && !dock->m_destroying.load()) {
 		dock->notifySourceChanged();
 	}
 }
@@ -147,6 +147,9 @@ AlphaPackerDock::AlphaPackerDock(QWidget *parent)
 
 AlphaPackerDock::~AlphaPackerDock()
 {
+	// Mark as destroying to prevent signal callbacks from accessing this object
+	m_destroying.store(true);
+
 	// Unregister signal handlers
 	signal_handler_t *handler = obs_get_signal_handler();
 	if (handler) {
@@ -815,12 +818,12 @@ void AlphaPackerDock::saveSettings()
 	if (!config)
 		return;
 
-	config_set_string(config, "AlphaPacker", "SourceName",
-		sourceCombo->currentData().toString().toUtf8().constData());
-	config_set_string(config, "AlphaPacker", "OutputPath",
-		outputPathEdit->text().toUtf8().constData());
-	config_set_string(config, "AlphaPacker", "Encoder",
-		encoderCombo->currentData().toString().toUtf8().constData());
+	QByteArray sourceNameUtf8 = sourceCombo->currentData().toString().toUtf8();
+	config_set_string(config, "AlphaPacker", "SourceName", sourceNameUtf8.constData());
+	QByteArray outputPathUtf8 = outputPathEdit->text().toUtf8();
+	config_set_string(config, "AlphaPacker", "OutputPath", outputPathUtf8.constData());
+	QByteArray encoderIdUtf8 = encoderCombo->currentData().toString().toUtf8();
+	config_set_string(config, "AlphaPacker", "Encoder", encoderIdUtf8.constData());
 	config_set_int(config, "AlphaPacker", "RateControl",
 		rateControlCombo->currentData().toInt());
 	config_set_int(config, "AlphaPacker", "Bitrate",
@@ -860,10 +863,13 @@ void AlphaPackerDock::checkStopComplete()
 		alpha_packer_force_stop_output();
 		alpha_packer_finish_stop_recording();
 
+		blog(LOG_WARNING, "[AlphaPacker] Recording stop timed out after 5s, forced stop. Output file may be corrupted.");
+
 		// Update UI
 		isStopping = false;
 		setRecordingState(false);
 		recordButton->setEnabled(true);
+		statusLabel->setText(QString::fromUtf8(obs_module_text("AlphaPacker.Dock.ForceStopWarning")));
 	}
 }
 

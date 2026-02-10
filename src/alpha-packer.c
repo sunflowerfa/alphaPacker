@@ -241,9 +241,12 @@ static enum gs_color_space alpha_filter_get_color_space(
 	};
 
 	struct alpha_packer_filter_data *filter = data;
+	obs_source_t *target = obs_filter_get_target(filter->context);
+	if (!target)
+		return GS_CS_SRGB;
+
 	const enum gs_color_space source_space = obs_source_get_color_space(
-		obs_filter_get_target(filter->context),
-		OBS_COUNTOF(potential_spaces), potential_spaces);
+		target, OBS_COUNTOF(potential_spaces), potential_spaces);
 
 	for (size_t i = 0; i < count; ++i) {
 		if (preferred_spaces[i] == source_space)
@@ -1693,16 +1696,28 @@ EXPORT bool alpha_packer_is_output_active(void)
 {
 	if (ap_atomic_load_long(&g_output_stopped))
 		return false;
-	if (!g_recording_instance || !g_recording_instance->output)
+
+	recording_mutex_lock();
+	if (!g_recording_instance || !g_recording_instance->output) {
+		recording_mutex_unlock();
 		return false;
-	return obs_output_active(g_recording_instance->output);
+	}
+	obs_output_t *output = g_recording_instance->output;
+	recording_mutex_unlock();
+
+	return obs_output_active(output);
 }
 
 EXPORT void alpha_packer_force_stop_output(void)
 {
-	if (g_recording_instance && g_recording_instance->output) {
-		obs_output_force_stop(g_recording_instance->output);
-	}
+	recording_mutex_lock();
+	obs_output_t *output = NULL;
+	if (g_recording_instance && g_recording_instance->output)
+		output = g_recording_instance->output;
+	recording_mutex_unlock();
+
+	if (output)
+		obs_output_force_stop(output);
 }
 
 EXPORT void alpha_packer_finish_stop_recording(void)
@@ -1716,7 +1731,11 @@ EXPORT void alpha_packer_finish_stop_recording(void)
 
 EXPORT bool alpha_packer_is_recording(void)
 {
-	return g_recording_instance && ap_atomic_load_long(&g_recording_instance->recording);
+	recording_mutex_lock();
+	bool result = g_recording_instance &&
+		ap_atomic_load_long(&g_recording_instance->recording);
+	recording_mutex_unlock();
+	return result;
 }
 
 /* (#4) Unified stats API - single call replaces 6 individual getters,
@@ -1729,8 +1748,12 @@ EXPORT void alpha_packer_get_recording_stats(
 
 	memset(stats, 0, sizeof(*stats));
 
-	if (!g_recording_instance)
+	recording_mutex_lock();
+
+	if (!g_recording_instance) {
+		recording_mutex_unlock();
 		return;
+	}
 
 	if (ap_atomic_load_long(&g_recording_instance->recording))
 		stats->record_time_ns = os_gettime_ns() -
@@ -1751,6 +1774,8 @@ EXPORT void alpha_packer_get_recording_stats(
 		stats->video_total_frames = video_output_get_total_frames(
 			g_recording_instance->view_video);
 	}
+
+	recording_mutex_unlock();
 }
 
 EXPORT const char *alpha_packer_get_fallback_encoder(const char *encoder_id,

@@ -44,6 +44,7 @@ float4 PSAlphaPacker(VertData v_in) : TARGET
 	float2 sample_uv = float2(uv.x, (uv.y - is_bottom * 0.5) * 2.0);
 
 	float4 rgba = image.Sample(textureSampler, sample_uv);
+	rgba.rgb *= multiplier;
 
 	/*
 	 * Branchless output selection (#5):
