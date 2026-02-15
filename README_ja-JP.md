@@ -220,48 +220,48 @@ Alphaチャンネルは下半分にグレースケール画像として保存さ
 
 ### NVIDIA (NVENC)
 
-| エンコーダーID | 形式 | 動作要件 | 性能 | 品質 | 備考 |
-|----------------|------|----------|------|------|------|
-| `obs_nvenc_h264_tex` | H.264 | GTX 600+ | ★★★★★ | ★★★ | 最高互換性 |
-| `jim_nvenc` | H.264 | GTX 600+ | ★★★★★ | ★★★ | レガシーNVENC |
-| `obs_nvenc_hevc_tex` | HEVC | GTX 900+ | ★★★★★ | ★★★★ | 高解像度推奨 |
-| `obs_nvenc_av1_tex` | AV1 | RTX 4000+ | ★★★★★ | ★★★★★ | 最高品質 |
+| エンコーダーID | 表示名 | 形式 | 動作要件 | 性能 | 品質 | 備考 |
+|----------------|--------|------|----------|------|------|------|
+| `obs_nvenc_h264_tex` | [HW] NVIDIA NVENC H.264 | H.264 | GTX 600+ | ★★★★★ | ★★★ | 最高互換性 |
+| `jim_nvenc` | [HW] NVIDIA NVENC H.264 (Legacy) | H.264 | GTX 600+ | ★★★★★ | ★★★ | レガシーNVENC |
+| `obs_nvenc_hevc_tex` | [HW] NVIDIA NVENC HEVC | HEVC | GTX 900+ | ★★★★★ | ★★★★ | 高解像度推奨 |
+| `obs_nvenc_av1_tex` | [HW] NVIDIA NVENC AV1 | AV1 | RTX 4000+ | ★★★★★ | ★★★★★ | 最高品質 |
 
 **プラグイン設定**：4K+: `preset=p1, tune=ull` | 低解像度: `preset=p4, tune=ll`
 
 ### AMD (AMF)
 
-| エンコーダーID | 形式 | 動作要件 | 性能 | 品質 | 備考 |
-|----------------|------|----------|------|------|------|
-| `h264_texture_amf` | H.264 | RX 400+ | ★★★★ | ★★★ | VCNエンコード |
-| `h265_texture_amf` | HEVC | RX 400+ | ★★★★ | ★★★★ | 高解像度推奨 |
-| `av1_texture_amf` | AV1 | RX 7000+ | ★★★★★ | ★★★★★ | VCN 4.0 |
+| エンコーダーID | 表示名 | 形式 | 動作要件 | 性能 | 品質 | 備考 |
+|----------------|--------|------|----------|------|------|------|
+| `h264_texture_amf` | [HW] AMD HW H.264 (AVC) | H.264 | RX 400+ | ★★★★ | ★★★ | VCNエンコード |
+| `h265_texture_amf` | [HW] AMD HW H.265 (HEVC) | HEVC | RX 400+ | ★★★★ | ★★★★ | 高解像度推奨 |
+| `av1_texture_amf` | [HW] AMD HW AV1 | AV1 | RX 7000+ | ★★★★★ | ★★★★★ | VCN 4.0 |
 
 **プラグイン設定**：4K+: `preset=speed, usage=ultralowlatency` | 低解像度: `preset=balanced, usage=lowlatency`
 
 ### Intel (QSV)
 
-| エンコーダーID | 形式 | 動作要件 | 性能 | 品質 | 備考 |
-|----------------|------|----------|------|------|------|
-| `obs_qsv11` | H.264 | 第6世代+ 内蔵GPU | ★★★★ | ★★★ | 最も一般的 |
-| `obs_qsv11_hevc` | HEVC | 第6世代+ 内蔵GPU | ★★★★ | ★★★★ | 高解像度推奨 |
-| `obs_qsv11_av1` | AV1 | Arc 独立GPU | ★★★★★ | ★★★★★ | Arc専用 |
+| エンコーダーID | 表示名 | 形式 | 動作要件 | 性能 | 品質 | 備考 |
+|----------------|--------|------|----------|------|------|------|
+| `obs_qsv11` | [HW] QuickSync H.264 | H.264 | 第6世代+ 内蔵GPU | ★★★★ | ★★★ | 最も一般的 |
+| `obs_qsv11_hevc` | [HW] QuickSync HEVC | HEVC | 第6世代+ 内蔵GPU | ★★★★ | ★★★★ | 高解像度推奨 |
+| `obs_qsv11_av1` | [HW] QuickSync AV1 | AV1 | Arc 独立GPU | ★★★★★ | ★★★★★ | Arc専用 |
 
 **プラグイン設定**：4K+: `target_usage=7, lookahead=false` | 低解像度: `target_usage=4`
 
 ### Apple (VideoToolbox)
 
-| エンコーダーID | 形式 | 動作要件 | 性能 | 品質 | 備考 |
-|----------------|------|----------|------|------|------|
-| `com.apple.videotoolbox.videoencoder.ave.avc` | H.264 | Apple Silicon/Intel Mac | ★★★★ | ★★★ | 最大高さ2304 |
-| `com.apple.videotoolbox.videoencoder.ave.hevc` | HEVC | Apple Silicon/Intel Mac | ★★★★★ | ★★★★ | 推奨 |
-| `com.apple.videotoolbox.videoencoder.prores` | ProRes | Apple Silicon | ★★★★★ | ★★★★★ | 最高品質 |
+| エンコーダーID | 表示名 | 形式 | 動作要件 | 性能 | 品質 | 備考 |
+|----------------|--------|------|----------|------|------|------|
+| `com.apple.videotoolbox.videoencoder.ave.avc` | [HW] Apple VT H264 Hardware Encoder | H.264 | Apple Silicon/Intel Mac | ★★★★ | ★★★ | 最大高さ2304 |
+| `com.apple.videotoolbox.videoencoder.ave.hevc` | [HW] Apple VT HEVC Hardware Encoder | HEVC | Apple Silicon/Intel Mac | ★★★★★ | ★★★★ | 推奨 |
+| `com.apple.videotoolbox.videoencoder.prores` | [HW] Apple VT ProRes Hardware Encoder | ProRes | Apple Silicon | ★★★★★ | ★★★★★ | 最高品質 |
 
 ### ソフトウェア (CPU)
 
-| エンコーダーID | 形式 | 動作要件 | 性能 | 品質 | 備考 |
-|----------------|------|----------|------|------|------|
-| `obs_x264` | H.264 | 任意のCPU | ★★ | ★★★★ | 汎用フォールバック |
+| エンコーダーID | 表示名 | 形式 | 動作要件 | 性能 | 品質 | 備考 |
+|----------------|--------|------|----------|------|------|------|
+| `obs_x264` | [SW] x264 | H.264 | 任意のCPU | ★★ | ★★★★ | 汎用フォールバック |
 
 **プラグイン設定**：4K+: `preset=ultrafast, tune=zerolatency` | 2K-4K: `preset=superfast` | 低解像度: `preset=veryfast`
 

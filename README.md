@@ -220,48 +220,48 @@ When packed 8K height exceeds NVENC limit (8192):
 
 ### NVIDIA (NVENC)
 
-| Encoder ID | Format | Requirements | Performance | Quality | Notes |
-|------------|--------|--------------|-------------|---------|-------|
-| `obs_nvenc_h264_tex` | H.264 | GTX 600+ | ★★★★★ | ★★★ | Best compatibility |
-| `jim_nvenc` | H.264 | GTX 600+ | ★★★★★ | ★★★ | Legacy NVENC |
-| `obs_nvenc_hevc_tex` | HEVC | GTX 900+ | ★★★★★ | ★★★★ | Recommended for high-res |
-| `obs_nvenc_av1_tex` | AV1 | RTX 4000+ | ★★★★★ | ★★★★★ | Best quality |
+| Encoder ID | Display Name | Format | Requirements | Performance | Quality | Notes |
+|------------|--------------|--------|--------------|-------------|---------|-------|
+| `obs_nvenc_h264_tex` | [HW] NVIDIA NVENC H.264 | H.264 | GTX 600+ | ★★★★★ | ★★★ | Best compatibility |
+| `jim_nvenc` | [HW] NVIDIA NVENC H.264 (Legacy) | H.264 | GTX 600+ | ★★★★★ | ★★★ | Legacy NVENC |
+| `obs_nvenc_hevc_tex` | [HW] NVIDIA NVENC HEVC | HEVC | GTX 900+ | ★★★★★ | ★★★★ | Recommended for high-res |
+| `obs_nvenc_av1_tex` | [HW] NVIDIA NVENC AV1 | AV1 | RTX 4000+ | ★★★★★ | ★★★★★ | Best quality |
 
 **Plugin Settings**: 4K+: `preset=p1, tune=ull` | Lower res: `preset=p4, tune=ll`
 
 ### AMD (AMF)
 
-| Encoder ID | Format | Requirements | Performance | Quality | Notes |
-|------------|--------|--------------|-------------|---------|-------|
-| `h264_texture_amf` | H.264 | RX 400+ | ★★★★ | ★★★ | VCN encoding |
-| `h265_texture_amf` | HEVC | RX 400+ | ★★★★ | ★★★★ | Recommended for high-res |
-| `av1_texture_amf` | AV1 | RX 7000+ | ★★★★★ | ★★★★★ | VCN 4.0 |
+| Encoder ID | Display Name | Format | Requirements | Performance | Quality | Notes |
+|------------|--------------|--------|--------------|-------------|---------|-------|
+| `h264_texture_amf` | [HW] AMD HW H.264 (AVC) | H.264 | RX 400+ | ★★★★ | ★★★ | VCN encoding |
+| `h265_texture_amf` | [HW] AMD HW H.265 (HEVC) | HEVC | RX 400+ | ★★★★ | ★★★★ | Recommended for high-res |
+| `av1_texture_amf` | [HW] AMD HW AV1 | AV1 | RX 7000+ | ★★★★★ | ★★★★★ | VCN 4.0 |
 
 **Plugin Settings**: 4K+: `preset=speed, usage=ultralowlatency` | Lower res: `preset=balanced, usage=lowlatency`
 
 ### Intel (QSV)
 
-| Encoder ID | Format | Requirements | Performance | Quality | Notes |
-|------------|--------|--------------|-------------|---------|-------|
-| `obs_qsv11` | H.264 | 6th Gen+ iGPU | ★★★★ | ★★★ | Most common |
-| `obs_qsv11_hevc` | HEVC | 6th Gen+ iGPU | ★★★★ | ★★★★ | Recommended for high-res |
-| `obs_qsv11_av1` | AV1 | Arc dGPU | ★★★★★ | ★★★★★ | Arc exclusive |
+| Encoder ID | Display Name | Format | Requirements | Performance | Quality | Notes |
+|------------|--------------|--------|--------------|-------------|---------|-------|
+| `obs_qsv11` | [HW] QuickSync H.264 | H.264 | 6th Gen+ iGPU | ★★★★ | ★★★ | Most common |
+| `obs_qsv11_hevc` | [HW] QuickSync HEVC | HEVC | 6th Gen+ iGPU | ★★★★ | ★★★★ | Recommended for high-res |
+| `obs_qsv11_av1` | [HW] QuickSync AV1 | AV1 | Arc dGPU | ★★★★★ | ★★★★★ | Arc exclusive |
 
 **Plugin Settings**: 4K+: `target_usage=7, lookahead=false` | Lower res: `target_usage=4`
 
 ### Apple (VideoToolbox)
 
-| Encoder ID | Format | Requirements | Performance | Quality | Notes |
-|------------|--------|--------------|-------------|---------|-------|
-| `com.apple.videotoolbox.videoencoder.ave.avc` | H.264 | Apple Silicon/Intel Mac | ★★★★ | ★★★ | Max height 2304 |
-| `com.apple.videotoolbox.videoencoder.ave.hevc` | HEVC | Apple Silicon/Intel Mac | ★★★★★ | ★★★★ | Recommended |
-| `com.apple.videotoolbox.videoencoder.prores` | ProRes | Apple Silicon | ★★★★★ | ★★★★★ | Highest quality |
+| Encoder ID | Display Name | Format | Requirements | Performance | Quality | Notes |
+|------------|--------------|--------|--------------|-------------|---------|-------|
+| `com.apple.videotoolbox.videoencoder.ave.avc` | [HW] Apple VT H264 Hardware Encoder | H.264 | Apple Silicon/Intel Mac | ★★★★ | ★★★ | Max height 2304 |
+| `com.apple.videotoolbox.videoencoder.ave.hevc` | [HW] Apple VT HEVC Hardware Encoder | HEVC | Apple Silicon/Intel Mac | ★★★★★ | ★★★★ | Recommended |
+| `com.apple.videotoolbox.videoencoder.prores` | [HW] Apple VT ProRes Hardware Encoder | ProRes | Apple Silicon | ★★★★★ | ★★★★★ | Highest quality |
 
 ### Software (CPU)
 
-| Encoder ID | Format | Requirements | Performance | Quality | Notes |
-|------------|--------|--------------|-------------|---------|-------|
-| `obs_x264` | H.264 | Any CPU | ★★ | ★★★★ | Universal fallback |
+| Encoder ID | Display Name | Format | Requirements | Performance | Quality | Notes |
+|------------|--------------|--------|--------------|-------------|---------|-------|
+| `obs_x264` | [SW] x264 | H.264 | Any CPU | ★★ | ★★★★ | Universal fallback |
 
 **Plugin Settings**: 4K+: `preset=ultrafast, tune=zerolatency` | 2K-4K: `preset=superfast` | Lower res: `preset=veryfast`
 

@@ -220,48 +220,48 @@ Alpha 通道以灰度图形式存储在下半部分（白色=不透明，黑色=
 
 ### NVIDIA (NVENC)
 
-| 编码器 ID | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
-|-----------|------|----------|------|------|------|
-| `obs_nvenc_h264_tex` | H.264 | GTX 600+ | ★★★★★ | ★★★ | 兼容性最佳 |
-| `jim_nvenc` | H.264 | GTX 600+ | ★★★★★ | ★★★ | 旧版 NVENC |
-| `obs_nvenc_hevc_tex` | HEVC | GTX 900+ | ★★★★★ | ★★★★ | 高分辨率推荐 |
-| `obs_nvenc_av1_tex` | AV1 | RTX 4000+ | ★★★★★ | ★★★★★ | 最高质量 |
+| 编码器 ID | 显示名称 | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
+|-----------|----------|------|----------|------|------|------|
+| `obs_nvenc_h264_tex` | [HW] NVIDIA NVENC H.264 | H.264 | GTX 600+ | ★★★★★ | ★★★ | 兼容性最佳 |
+| `jim_nvenc` | [HW] NVIDIA NVENC H.264 (Legacy) | H.264 | GTX 600+ | ★★★★★ | ★★★ | 旧版 NVENC |
+| `obs_nvenc_hevc_tex` | [HW] NVIDIA NVENC HEVC | HEVC | GTX 900+ | ★★★★★ | ★★★★ | 高分辨率推荐 |
+| `obs_nvenc_av1_tex` | [HW] NVIDIA NVENC AV1 | AV1 | RTX 4000+ | ★★★★★ | ★★★★★ | 最高质量 |
 
 **插件配置**：4K+: `preset=p1, tune=ull` | 低分辨率: `preset=p4, tune=ll`
 
 ### AMD (AMF)
 
-| 编码器 ID | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
-|-----------|------|----------|------|------|------|
-| `h264_texture_amf` | H.264 | RX 400+ | ★★★★ | ★★★ | VCN 编码 |
-| `h265_texture_amf` | HEVC | RX 400+ | ★★★★ | ★★★★ | 高分辨率推荐 |
-| `av1_texture_amf` | AV1 | RX 7000+ | ★★★★★ | ★★★★★ | VCN 4.0 |
+| 编码器 ID | 显示名称 | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
+|-----------|----------|------|----------|------|------|------|
+| `h264_texture_amf` | [HW] AMD HW H.264 (AVC) | H.264 | RX 400+ | ★★★★ | ★★★ | VCN 编码 |
+| `h265_texture_amf` | [HW] AMD HW H.265 (HEVC) | HEVC | RX 400+ | ★★★★ | ★★★★ | 高分辨率推荐 |
+| `av1_texture_amf` | [HW] AMD HW AV1 | AV1 | RX 7000+ | ★★★★★ | ★★★★★ | VCN 4.0 |
 
 **插件配置**：4K+: `preset=speed, usage=ultralowlatency` | 低分辨率: `preset=balanced, usage=lowlatency`
 
 ### Intel (QSV)
 
-| 编码器 ID | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
-|-----------|------|----------|------|------|------|
-| `obs_qsv11` | H.264 | 6代+ 核显 | ★★★★ | ★★★ | 最常用 |
-| `obs_qsv11_hevc` | HEVC | 6代+ 核显 | ★★★★ | ★★★★ | 高分辨率推荐 |
-| `obs_qsv11_av1` | AV1 | Arc 独显 | ★★★★★ | ★★★★★ | Arc 专属 |
+| 编码器 ID | 显示名称 | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
+|-----------|----------|------|----------|------|------|------|
+| `obs_qsv11` | [HW] QuickSync H.264 | H.264 | 6代+ 核显 | ★★★★ | ★★★ | 最常用 |
+| `obs_qsv11_hevc` | [HW] QuickSync HEVC | HEVC | 6代+ 核显 | ★★★★ | ★★★★ | 高分辨率推荐 |
+| `obs_qsv11_av1` | [HW] QuickSync AV1 | AV1 | Arc 独显 | ★★★★★ | ★★★★★ | Arc 专属 |
 
 **插件配置**：4K+: `target_usage=7, lookahead=false` | 低分辨率: `target_usage=4`
 
 ### Apple (VideoToolbox)
 
-| 编码器 ID | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
-|-----------|------|----------|------|------|------|
-| `com.apple.videotoolbox.videoencoder.ave.avc` | H.264 | Apple Silicon/Intel Mac | ★★★★ | ★★★ | 最大高度 2304 |
-| `com.apple.videotoolbox.videoencoder.ave.hevc` | HEVC | Apple Silicon/Intel Mac | ★★★★★ | ★★★★ | 推荐 |
-| `com.apple.videotoolbox.videoencoder.prores` | ProRes | Apple Silicon | ★★★★★ | ★★★★★ | 最高质量 |
+| 编码器 ID | 显示名称 | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
+|-----------|----------|------|----------|------|------|------|
+| `com.apple.videotoolbox.videoencoder.ave.avc` | [HW] Apple VT H264 Hardware Encoder | H.264 | Apple Silicon/Intel Mac | ★★★★ | ★★★ | 最大高度 2304 |
+| `com.apple.videotoolbox.videoencoder.ave.hevc` | [HW] Apple VT HEVC Hardware Encoder | HEVC | Apple Silicon/Intel Mac | ★★★★★ | ★★★★ | 推荐 |
+| `com.apple.videotoolbox.videoencoder.prores` | [HW] Apple VT ProRes Hardware Encoder | ProRes | Apple Silicon | ★★★★★ | ★★★★★ | 最高质量 |
 
 ### 软件编码 (CPU)
 
-| 编码器 ID | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
-|-----------|------|----------|------|------|------|
-| `obs_x264` | H.264 | 任意 CPU | ★★ | ★★★★ | 通用兼容 |
+| 编码器 ID | 显示名称 | 格式 | 硬件要求 | 性能 | 质量 | 备注 |
+|-----------|----------|------|----------|------|------|------|
+| `obs_x264` | [SW] x264 | H.264 | 任意 CPU | ★★ | ★★★★ | 通用兼容 |
 
 **插件配置**：4K+: `preset=ultrafast, tune=zerolatency` | 2K-4K: `preset=superfast` | 低分辨率: `preset=veryfast`
 
