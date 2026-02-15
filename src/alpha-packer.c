@@ -299,6 +299,10 @@ struct alpha_packer_source_data {
 	uint32_t width;
 	uint32_t height;
 
+	/* Re-entrancy guard: prevents recursive rendering when the target
+	 * source is (or contains) a scene that includes this source. */
+	bool rendering;
+
 	/* Recording state - using obs_view for GPU-native encoding */
 	obs_view_t *record_view;          /* Independent render view */
 	obs_source_t *proxy_source;       /* Proxy source for view rendering */
@@ -657,6 +661,16 @@ static void alpha_source_update(void *data, obs_data_t *settings)
 
 	const char *source_name = obs_data_get_string(settings, S_SOURCE);
 
+	/* Prevent selecting ourselves as the target source — this would
+	 * cause infinite recursive rendering and crash OBS. */
+	const char *self_name = obs_source_get_name(src->context);
+	if (source_name && *source_name && self_name &&
+	    strcmp(source_name, self_name) == 0) {
+		blog(LOG_WARNING, "[alpha_packer] Cannot select self as "
+		     "target source, ignoring");
+		source_name = "";
+	}
+
 	if (!src->source_name || strcmp(src->source_name, source_name) != 0) {
 		bfree(src->source_name);
 		src->source_name = bstrdup(source_name);
@@ -713,12 +727,24 @@ static void alpha_source_render(void *data, gs_effect_t *effect)
 	if (!src->target_source || src->width == 0 || src->height == 0)
 		return;
 
+	/* Guard against recursive rendering: if the target source is (or
+	 * contains) a scene that includes this alpha_packer_source, OBS will
+	 * call alpha_source_render again while we are already inside
+	 * obs_source_video_render(target). Without this guard the infinite
+	 * recursion overflows the stack and crashes. */
+	if (src->rendering)
+		return;
+
+	src->rendering = true;
+
 	/* (#2) Render target to cache (or reuse if already cached this frame).
 	 * proxy_source_render can then reuse this cached texture. */
 	gs_texture_t *tex = ensure_target_cached(src, src->width, src->height);
 
 	draw_alpha_packed(tex, src->effect, src->param_image,
 		src->param_multiplier, src->width, src->height * 2);
+
+	src->rendering = false;
 }
 
 static uint32_t alpha_source_width(void *data)
