@@ -14,7 +14,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 BUILD_DIR="$PROJECT_DIR/build"
 OUTPUT_DIR="$SCRIPT_DIR/output"
 STAGING_DIR="$SCRIPT_DIR/staging"
-VERSION="1.5.1"
+VERSION="1.5.2"
 IDENTIFIER="com.github.obs-alpha-packer"
 PKG_NAME="OBS-Alpha-Packer-${VERSION}.pkg"
 
