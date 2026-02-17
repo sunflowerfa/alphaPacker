@@ -10,9 +10,7 @@
 - [OBS Recording Settings](#obs-recording-settings)
 - [Post-Production](#post-production)
   - [Adobe Premiere Pro](#adobe-premiere-pro)
-  - [DaVinci Resolve](#davinci-resolve)
   - [Adobe After Effects](#adobe-after-effects)
-  - [Final Cut Pro](#final-cut-pro)
 - [Recommended Settings](#recommended-settings)
 - [FAQ](#faq)
 - [Technical Specifications](#technical-specifications)
@@ -174,77 +172,46 @@ For users with Source Record plugin.
 
 **Step 2: Place Footage**
 - Drag Alpha Pack video to timeline
-- Alt+drag to duplicate
+- Alt+drag to duplicate, unlink audio keeping only one track
 - Ensure both clips aligned:
   ```
-  V2: alpha_pack_video.mp4  ← Content layer (top)
-  V1: alpha_pack_video.mp4  ← Matte layer (bottom)
+  V2: alpha_pack_video.mp4  ← Alpha grayscale layer (matte)
+  V1: alpha_pack_video.mp4  ← RGB color layer (content)
   ```
 
-**Step 3: Adjust Content Layer Position (V2)**
+**Step 3: Adjust Matte Layer Position (V2)**
 - Select V2 track clip
-- Effect Controls → Motion → **Position**
-- Change Y value to **1080** (equals sequence height)
-- Position: `960, 1080`
-- Now shows video's **top half (RGB color)**
-
-**Step 4: Adjust Matte Layer Position (V1)**
-- Select V1 track clip
 - Effect Controls → Motion → **Position**
 - Change Y value to **0**
 - Position: `960, 0`
 - Now shows video's **bottom half (Alpha grayscale)**
 
+**Step 4: Adjust Content Layer Position (V1)**
+- Select V1 track clip
+- Effect Controls → Motion → **Position**
+- Change Y value to **1080** (equals sequence height)
+- Position: `960, 1080`
+- Now shows video's **top half (RGB color)**
+
 **Step 5: Apply Track Matte Key**
-- Select **V2** track clip
+- Select **V1 (content layer)** track clip
 - Effect → Video Effects → Keying → **Track Matte Key**
 - In Effect Controls set:
-  - **Matte**: Video 1
+  - **Matte**: Video 2 (Alpha layer)
   - **Composite Using**: Matte Luma
 
-**Done!** V2 content now shows transparency based on V1 luminance (white=opaque, black=transparent).
+**Done!** V1 content now shows transparency based on V2 luminance (white=opaque, black=transparent).
 
 #### Position Value Quick Reference
 
-| Sequence Height | V2 (Content) Position Y | V1 (Matte) Position Y |
-|-----------------|-------------------------|------------------------|
-| 1080 | 1080 | 0 |
-| 720 | 720 | 0 |
-| 1440 | 1440 | 0 |
-| 2160 | 2160 | 0 |
+| Sequence Height | V2 (Matte) Position Y | V1 (Content) Position Y |
+|-----------------|------------------------|--------------------------|
+| 1080 | 0 | 1080 |
+| 720 | 0 | 720 |
+| 1440 | 0 | 1440 |
+| 2160 | 0 | 2160 |
 
-> **Pattern**: V2 Y = sequence height, V1 Y = 0
-
----
-
-### DaVinci Resolve
-
-#### Method 1: Position Adjustment (Recommended)
-
-**Step 1: Create Timeline**
-- Right-click Media Pool → Timeline → Create New Timeline
-- Use custom settings: **1920×1080** (original size)
-
-**Step 2: Place Footage**
-```
-Video Track 2: alpha_pack_video  ← Content layer
-Video Track 1: alpha_pack_video  ← Matte layer (Alt+drag to duplicate)
-```
-
-**Step 3: Adjust Content Layer (Track 2)**
-- Select Track 2 clip
-- Inspector → Transform → **Position Y**
-- Set to **-540** (move up half sequence height)
-
-**Step 4: Adjust Matte Layer (Track 1)**
-- Select Track 1 clip
-- Inspector → Transform → **Position Y**
-- Set to **540** (move down half sequence height)
-
-**Step 5: Set Matte**
-- Select Track 2 clip
-- Inspector → Composite → Check **Use Track Matte**
-- Ensure matte type is Luma
+> **Pattern**: V2 (Matte) Y = 0, V1 (Content) Y = sequence height
 
 ---
 
@@ -259,25 +226,27 @@ Video Track 1: alpha_pack_video  ← Matte layer (Alt+drag to duplicate)
 **Step 2: Add Footage**
 - Drag Alpha Pack video to timeline twice
 ```
-Layer 1: alpha_pack_video  ← Content layer (top)
-Layer 2: alpha_pack_video  ← Matte layer (bottom)
+Layer 1: alpha_pack_video  ← Alpha grayscale layer (matte, on top)
+Layer 2: alpha_pack_video  ← RGB color layer (content, below)
 ```
 
-**Step 3: Adjust Content Layer Position (Layer 1)**
+**Step 3: Adjust Matte Layer Position (Layer 1)**
 - Select Layer 1
 - Press P for Position property
-- Set position: `960, 1080` (Y = composition height)
-- Shows video's **top half (RGB)**
+- Set position: `960, 0` (Y = 0)
+- Shows video's **bottom half (Alpha grayscale)**
 
-**Step 4: Adjust Matte Layer Position (Layer 2)**
+**Step 4: Adjust Content Layer Position (Layer 2)**
 - Select Layer 2
 - Press P for Position property
-- Set position: `960, 0` (Y = 0)
-- Shows video's **bottom half (Alpha)**
+- Set position: `960, 1080` (Y = composition height)
+- Shows video's **top half (RGB color)**
 
 **Step 5: Set Track Matte**
 - Ensure timeline shows "Modes" column (F4 to toggle)
-- In Layer 1's "Track Matte" dropdown select: **Luma Matte "Layer 2 name"**
+- Enable Track Matte column: Right-click layer name → Columns → Modes
+- In Layer 2's "Track Matte" dropdown select: **Luma Matte "Layer 1 name"**
+  - Layer 1 will auto-hide; if not, manually hide it
 
 #### Fix Black Edges: Pre-compose Method (Recommended)
 
@@ -285,7 +254,7 @@ Layer 2: alpha_pack_video  ← Matte layer (bottom)
 
 After completing track matte setup:
 
-1. **Pre-compose**: Select both layers (Layer 1 and Layer 2), right-click → **"Pre-compose"**
+1. **Pre-compose**: Select both layers (RGB content and Alpha matte), right-click → **"Pre-compose"**
    - Check **"Move all attributes into the new composition"**
    - Name it "Transparent Character" or similar
 2. **Apply Effect**: Select pre-comp layer, search and add **"Remove Color Matting"** effect
@@ -295,46 +264,15 @@ After completing track matte setup:
 
 #### Using Expressions (Auto-adapt to any resolution)
 
-Content layer position expression:
+Content layer (Layer 2) position expression:
 ```javascript
 [thisComp.width/2, thisComp.height]
 ```
 
-Matte layer position expression:
+Matte layer (Layer 1) position expression:
 ```javascript
 [thisComp.width/2, 0]
 ```
-
----
-
-### Final Cut Pro
-
-#### Position Adjustment Method
-
-**Step 1: Create Project**
-- File → New → Project
-- Resolution: **1920×1080** (original size)
-
-**Step 2: Place Footage**
-- Drag Alpha Pack video to timeline
-- Option+drag to duplicate
-- Top layer is content, bottom layer is matte
-
-**Step 3: Adjust Content Layer (Top)**
-- Select top layer clip
-- Video Inspector → Transform → **Position Y**
-- Set to **-540** (offset up half frame height)
-
-**Step 4: Adjust Matte Layer (Bottom)**
-- Select bottom layer clip
-- Video Inspector → Transform → **Position Y**
-- Set to **540** (offset down half frame height)
-
-**Step 5: Apply Matte**
-- Select top layer clip
-- Video Inspector → Compositing
-- Matte Mode: **Luma Matte**
-- Matte Source: Select bottom layer clip
 
 ---
 
@@ -460,32 +398,23 @@ Recording resolution doubles (height×2):
 ### Premiere Pro Quick Reference (1920×1080 sequence)
 
 ```
-V2: Video clip, Position Y=1080, Add Track Matte Key (Matte Luma, V1)
-V1: Video clip, Position Y=0
-```
-
-### DaVinci Resolve Quick Reference
-
-```
-Track 2: Video clip, Position Y=-540, Composite→Use Track Matte
-Track 1: Video clip, Position Y=540
+V2: Alpha matte layer, Position Y=0
+V1: RGB content layer, Position Y=1080, Add Track Matte Key (Matte Luma, Video 2)
 ```
 
 ### After Effects Quick Reference (1920×1080 composition)
 
 ```
-Layer 1: Video clip, Position(960,1080), Track Matte→Luma Matte(Layer 2)
-Layer 2: Video clip, Position(960,0)
+Layer 1: Alpha matte layer, Position(960,0)
+Layer 2: RGB content layer, Position(960,1080), Track Matte→Luma Matte(Layer 1)
 ```
 
 ### Universal Position Formula
 
-| Software | Content Layer (Show RGB) | Matte Layer (Show Alpha) |
-|----------|--------------------------|--------------------------|
-| Premiere Pro | Y = Sequence Height | Y = 0 |
-| After Effects | Y = Composition Height | Y = 0 |
-| DaVinci Resolve | Y = -Sequence Height/2 | Y = +Sequence Height/2 |
-| Final Cut Pro | Y = -Sequence Height/2 | Y = +Sequence Height/2 |
+| Software | Alpha Matte Layer | RGB Content Layer | Matte Setting |
+|----------|-------------------|-------------------|---------------|
+| Premiere Pro | Y = 0 | Y = Sequence Height | Content layer add Track Matte Key |
+| After Effects | Y = 0 | Y = Composition Height | Content layer select Luma Matte |
 
 ---
 

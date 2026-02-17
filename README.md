@@ -63,7 +63,7 @@ Enable **Spout output** (transparent background) in your VTuber software:
 
 #### 3. Record with Alpha Packer
 
-1. Open Dock panel (View → Docks → Alpha Packer)
+1. Open Dock panel (Docks → Alpha Packer Control Panel)
 2. **Target Source**: Select the Spout2 Capture source
 3. Configure encoder and bitrate
 4. Click **Start Recording**
@@ -156,7 +156,7 @@ The Alpha channel is stored as a grayscale image in the bottom half (white=opaqu
 
 ### 1. Open Dock Panel
 
-Menu → **View** → **Docks** → **Alpha Packer**
+Menu → **Docks** → **Alpha Packer Control Panel**
 
 ### 2. Configure Recording
 
@@ -344,23 +344,12 @@ After completing the track matte setup:
    - This effect uses the Alpha channel to reverse-calculate and remove the premultiplied black background
 3. **Done**: Black edges disappear immediately
 
-### DaVinci Resolve
-
-For 4K timeline:
-
-1. **Create Timeline**: Resolution 3840×2160
-2. **Place footage twice**
-3. **Track 2 (top) Position Y**: **-1080** (offset up by half sequence height)
-4. **Track 1 (bottom) Position Y**: **+1080** (offset down)
-5. **Track 1 Composite**: Enable "Use Track Matte", select Track 2 as source
-
 ### Position Reference (4K 3840×2160)
 
 | Software | Alpha Matte Layer Position | RGB Content Layer Position | Matte Setting |
 |----------|---------------------------|---------------------------|---------------|
 | Premiere Pro | (1920, 0) | (1920, 2160) | Content layer add Track Matte Key |
 | After Effects | (1920, 0) | (1920, 2160) | Content layer select Luma Matte |
-| DaVinci Resolve | Y = -1080 | Y = +1080 | Content layer use Track Matte |
 
 > **Other resolutions**: Scale position values proportionally. For 1080p source, X center is 960, Y offset is 1080.
 
