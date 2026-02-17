@@ -55,20 +55,30 @@ VTuberソフトで **Spout出力**（透明背景）を有効にします：
 
 > **ヒント**：背景がグリーンスクリーンや単色ではなく、透明に設定されていることを確認してください。
 
-#### 2. OBSにSpoutソースを追加
+#### 2. Spout出力解像度のアップグレード（オプション）
+
+VTube StudioのデフォルトSpout出力解像度は比較的低いです。[VTS_HDSpout](https://github.com/xiaoye97/VTS_HDSpout) プラグインを使用して出力解像度を4Kにアップグレードできます：
+
+1. VTS_HDSpoutプラグインをダウンロードしてインストール（[インストールチュートリアル](https://www.bilibili.com/video/BV1Bg4y177Jg)）
+2. VTube Studioでプラグインを有効化
+3. Spout出力解像度を3840×2160に設定
+
+> **ヒント**：Spout出力解像度が高いほど、録画素材がより鮮明になります。ハードウェア性能が許す場合は4K出力を推奨します。
+
+#### 3. OBSにSpoutソースを追加
 
 1. [OBS Spout2 Plugin](https://github.com/Off-World-Live/obs-spout2-plugin) をインストール
 2. OBSでソース追加 → **Spout2 Capture**
 3. VTuberソフトのSpout出力を選択
 
-#### 3. Alpha Packerで録画
+#### 4. Alpha Packerで録画
 
 1. Dockパネルを開く（表示 → ドック → Alpha Packer）
 2. **ターゲットソース**：追加したSpout2 Captureソースを選択
 3. エンコーダーとビットレートを設定
 4. **録画開始** をクリック
 
-#### 4. ポストプロダクション
+#### 5. ポストプロダクション
 
 録画完了後、編集ソフトで **トラックマット** を使用して透明チャンネルを復元します（下記「後処理」セクション参照）。
 

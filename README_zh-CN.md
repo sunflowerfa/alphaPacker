@@ -55,20 +55,30 @@ flowchart LR
 
 > **提示**：确保输出背景设置为透明，而非绿幕或纯色背景。
 
-#### 2. OBS 添加 Spout 源
+#### 2. 提升 Spout 输出分辨率（可选）
+
+VTube Studio 默认 Spout 输出分辨率较低，可使用 [VTS_HDSpout](https://github.com/xiaoye97/VTS_HDSpout) 插件将输出分辨率提升至 4K：
+
+1. 下载并安装 VTS_HDSpout 插件（[安装教程](https://www.bilibili.com/video/BV1Bg4y177Jg)）
+2. 在 VTube Studio 中启用该插件
+3. 设置 Spout 输出分辨率为 3840×2160
+
+> **提示**：更高的 Spout 输出分辨率意味着更清晰的录制素材，推荐在硬件性能允许时使用 4K 输出。
+
+#### 3. OBS 添加 Spout 源
 
 1. 安装 [OBS Spout2 Plugin](https://github.com/Off-World-Live/obs-spout2-plugin)
 2. 在 OBS 中添加源 → **Spout2 捕获**
 3. 选择 VTuber 软件的 Spout 输出
 
-#### 3. Alpha Packer 录制
+#### 4. Alpha Packer 录制
 
 1. 打开 Dock 面板（OBS主窗口 → 停靠窗口 → Alpha Packer控制面板）
 2. **目标源**：选择刚才添加的 Spout2 Capture 源
 3. 配置编码器和码率
 4. 点击 **开始录制**
 
-#### 4. 后期处理
+#### 5. 后期处理
 
 录制完成后，在剪辑软件中使用 **轨道遮罩** 还原透明通道（详见下方「后期处理」章节）。
 

@@ -55,20 +55,30 @@ Enable **Spout output** (transparent background) in your VTuber software:
 
 > **Tip**: Make sure the background is set to transparent, not green screen or solid color.
 
-#### 2. Add Spout Source in OBS
+#### 2. Upgrade Spout Output Resolution (Optional)
+
+VTube Studio's default Spout output resolution is relatively low. Use the [VTS_HDSpout](https://github.com/xiaoye97/VTS_HDSpout) plugin to upgrade the output resolution to 4K:
+
+1. Download and install the VTS_HDSpout plugin ([Installation tutorial](https://www.bilibili.com/video/BV1Bg4y177Jg))
+2. Enable the plugin in VTube Studio
+3. Set Spout output resolution to 3840×2160
+
+> **Tip**: Higher Spout output resolution means sharper recorded footage. 4K output is recommended when hardware performance allows.
+
+#### 3. Add Spout Source in OBS
 
 1. Install [OBS Spout2 Plugin](https://github.com/Off-World-Live/obs-spout2-plugin)
 2. In OBS, Add Source → **Spout2 Capture**
 3. Select your VTuber software's Spout output
 
-#### 3. Record with Alpha Packer
+#### 4. Record with Alpha Packer
 
 1. Open Dock panel (Docks → Alpha Packer Control Panel)
 2. **Target Source**: Select the Spout2 Capture source
 3. Configure encoder and bitrate
 4. Click **Start Recording**
 
-#### 4. Post-Production
+#### 5. Post-Production
 
 After recording, use **Track Matte** in your editing software to restore transparency (see "Post-Production" section below).
 
