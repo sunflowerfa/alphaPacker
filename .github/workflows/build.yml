@@ -216,19 +216,24 @@ jobs:
           Write-Host "Installer created:"
           Get-ChildItem "installer/output/"
 
-      - name: Package (ZIP backup)
+      - name: Package (Portable ZIP)
         shell: pwsh
         run: |
-          $installDir = "install/obs-alpha-packer"
-          New-Item -ItemType Directory -Path "$installDir/bin/64bit" -Force | Out-Null
-          New-Item -ItemType Directory -Path "$installDir/data/locale" -Force | Out-Null
+          # Portable ZIP: use OBS root-relative paths so users can extract directly into OBS portable directory
+          # OBS scans: <OBS root>/obs-plugins/64bit/*.dll  and  <OBS root>/data/obs-plugins/<name>/
+          $installDir = "install"
+          New-Item -ItemType Directory -Path "$installDir/obs-plugins/64bit" -Force | Out-Null
+          New-Item -ItemType Directory -Path "$installDir/data/obs-plugins/obs-alpha-packer/locale" -Force | Out-Null
 
           $foundDll = Get-ChildItem -Recurse -Filter "obs-alpha-packer.dll" build | Select-Object -First 1
-          Copy-Item $foundDll.FullName "$installDir/bin/64bit/"
-          Copy-Item data/alpha-packer.effect "$installDir/data/"
-          Copy-Item data/locale/*.ini "$installDir/data/locale/"
+          Copy-Item $foundDll.FullName "$installDir/obs-plugins/64bit/"
+          Copy-Item data/alpha-packer.effect "$installDir/data/obs-plugins/obs-alpha-packer/"
+          Copy-Item data/locale/*.ini "$installDir/data/obs-plugins/obs-alpha-packer/locale/"
 
-          Compress-Archive -Path install/obs-alpha-packer -DestinationPath obs-alpha-packer-windows-x64.zip
+          # Compress the contents (obs-plugins/ and data/) without an extra wrapper directory
+          Push-Location $installDir
+          Compress-Archive -Path "obs-plugins","data" -DestinationPath "../obs-alpha-packer-windows-x64.zip"
+          Pop-Location
 
       - name: Upload Installer
         uses: actions/upload-artifact@v4

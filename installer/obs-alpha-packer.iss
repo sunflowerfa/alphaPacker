@@ -3,7 +3,7 @@
 ; Requires Inno Setup 6.0+
 
 #define MyAppName "OBS Alpha Packer"
-#define MyAppVersion "1.5.2"
+#define MyAppVersion "1.5.3"
 #define MyAppPublisher "葵花fa"
 #define MyAppURL "https://github.com/sunflowerfa/alphaPacker"
 

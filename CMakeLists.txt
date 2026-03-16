@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16...3.28)
 
-project(obs-alpha-packer VERSION 1.5.2)
+project(obs-alpha-packer VERSION 1.5.3)
 
 set(PLUGIN_NAME "obs-alpha-packer")
 
