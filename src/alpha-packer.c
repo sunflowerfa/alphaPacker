@@ -20,8 +20,9 @@
  * 1. Alpha Packer Filter - Simple filter to pack alpha channel
  * 2. Alpha Packer Source - Complete solution with source selection and recording
  *
- * The source packs RGB and Alpha channels into a single frame using
- * top-bottom layout, and can record directly without third-party plugins.
+ * The source packs RGB and Alpha channels into a single frame, stacked
+ * along the short side (landscape: top-bottom, portrait: side-by-side),
+ * and can record directly without third-party plugins.
  */
 
 #include <obs-module.h>
@@ -101,6 +102,38 @@ struct alpha_packer_recording_stats {
 	uint32_t skipped_frames;
 	uint32_t video_total_frames;
 };
+
+/* ============================================================================
+ * Packing layout
+ * ============================================================================ */
+
+/* 沿短边叠放：横屏/方形上下叠，竖屏左右并。
+ * 竖屏若上下叠，1080x1920 会变成 1080x3840，超出大量硬件解码器的高度上限
+ * （常见为 2160/2304/4096）；左右并后为 2160x1920，与横屏 4K 打包后同量级。
+ * 方形保持上下叠，兼容旧版输出。 */
+static inline bool packed_side_by_side(uint32_t width, uint32_t height)
+{
+	return height > width;
+}
+
+static void get_packed_size(uint32_t width, uint32_t height,
+                            uint32_t *packed_width, uint32_t *packed_height)
+{
+	bool sbs = packed_side_by_side(width, height);
+	*packed_width = sbs ? width * 2 : width;
+	*packed_height = sbs ? height : height * 2;
+}
+
+/* 每帧按源尺寸设置布局 uniform；按名查找参数，开销可忽略，
+ * 且不用给 filter/source/Dock 复用实例各自缓存参数句柄。 */
+static void set_packing_layout(gs_effect_t *effect, uint32_t width,
+                               uint32_t height)
+{
+	gs_eparam_t *param = gs_effect_get_param_by_name(effect, "side_by_side");
+	if (param)
+		gs_effect_set_float(param,
+			packed_side_by_side(width, height) ? 1.0f : 0.0f);
+}
 
 /* ============================================================================
  * Alpha Packer Filter (original filter, kept for compatibility)
@@ -202,14 +235,15 @@ static void alpha_filter_render(void *data, gs_effect_t *effect)
 		multiplier = obs_get_video_sdr_white_level() / 80.0f;
 
 	const enum gs_color_format format = gs_get_format_from_space(source_space);
-	uint32_t out_width = filter->width;
-	uint32_t out_height = filter->height * 2;
+	uint32_t out_width, out_height;
+	get_packed_size(filter->width, filter->height, &out_width, &out_height);
 
 	if (obs_source_process_filter_begin_with_color_space(
 			filter->context, format, source_space, OBS_NO_DIRECT_RENDERING)) {
 
 		if (filter->param_multiplier)
 			gs_effect_set_float(filter->param_multiplier, multiplier);
+		set_packing_layout(filter->effect, filter->width, filter->height);
 
 		gs_blend_state_push();
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
@@ -224,13 +258,17 @@ static void alpha_filter_render(void *data, gs_effect_t *effect)
 static uint32_t alpha_filter_width(void *data)
 {
 	struct alpha_packer_filter_data *filter = data;
-	return filter->width;
+	uint32_t w, h;
+	get_packed_size(filter->width, filter->height, &w, &h);
+	return w;
 }
 
 static uint32_t alpha_filter_height(void *data)
 {
 	struct alpha_packer_filter_data *filter = data;
-	return filter->height * 2;
+	uint32_t w, h;
+	get_packed_size(filter->width, filter->height, &w, &h);
+	return h;
 }
 
 static enum gs_color_space alpha_filter_get_color_space(
@@ -390,12 +428,15 @@ static gs_texture_t *render_target_to_texrender(
 }
 
 /* Draw alpha-packed output from a pre-rendered source texture.
+ * src_width/src_height pick the packing layout; out_* is the draw size.
  * This is cheap (single effect pass). */
 static void draw_alpha_packed(
 	gs_texture_t *source_tex,
 	gs_effect_t *effect,
 	gs_eparam_t *param_image,
 	gs_eparam_t *param_multiplier,
+	uint32_t src_width,
+	uint32_t src_height,
 	uint32_t out_width,
 	uint32_t out_height)
 {
@@ -407,6 +448,8 @@ static void draw_alpha_packed(
 
 	if (param_multiplier)
 		gs_effect_set_float(param_multiplier, 1.0f);
+
+	set_packing_layout(effect, src_width, src_height);
 
 	gs_blend_state_push();
 	gs_enable_blending(false);
@@ -474,8 +517,13 @@ static uint32_t proxy_source_get_width(void *data)
 	uint32_t w = 0;
 	if (g_recording_instance && g_recording_instance->output_width > 0)
 		w = g_recording_instance->output_width;
-	else if (g_recording_instance && g_recording_instance->target_source)
-		w = obs_source_get_base_width(g_recording_instance->target_source);
+	else if (g_recording_instance && g_recording_instance->target_source) {
+		uint32_t h;
+		get_packed_size(
+			obs_source_get_base_width(g_recording_instance->target_source),
+			obs_source_get_base_height(g_recording_instance->target_source),
+			&w, &h);
+	}
 	recording_mutex_unlock();
 	return w;
 }
@@ -488,8 +536,13 @@ static uint32_t proxy_source_get_height(void *data)
 	uint32_t h = 0;
 	if (g_recording_instance && g_recording_instance->output_height > 0)
 		h = g_recording_instance->output_height;
-	else if (g_recording_instance && g_recording_instance->target_source)
-		h = obs_source_get_base_height(g_recording_instance->target_source) * 2;
+	else if (g_recording_instance && g_recording_instance->target_source) {
+		uint32_t w;
+		get_packed_size(
+			obs_source_get_base_width(g_recording_instance->target_source),
+			obs_source_get_base_height(g_recording_instance->target_source),
+			&w, &h);
+	}
 	recording_mutex_unlock();
 	return h;
 }
@@ -523,8 +576,12 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 		return;
 	}
 
-	uint32_t out_width = src->output_width > 0 ? src->output_width : base_width;
-	uint32_t out_height = src->output_height > 0 ? src->output_height : base_height * 2;
+	uint32_t out_width, out_height;
+	get_packed_size(base_width, base_height, &out_width, &out_height);
+	if (src->output_width > 0)
+		out_width = src->output_width;
+	if (src->output_height > 0)
+		out_height = src->output_height;
 
 	/* (#2) Try to reuse active Source's cached target render to avoid
 	 * rendering the same target source twice per frame. */
@@ -544,7 +601,8 @@ static void proxy_source_render(void *data, gs_effect_t *effect)
 	}
 
 	draw_alpha_packed(tex, src->effect, src->param_image,
-		src->param_multiplier, out_width, out_height);
+		src->param_multiplier, base_width, base_height,
+		out_width, out_height);
 
 	recording_mutex_unlock();
 }
@@ -741,8 +799,11 @@ static void alpha_source_render(void *data, gs_effect_t *effect)
 	 * proxy_source_render can then reuse this cached texture. */
 	gs_texture_t *tex = ensure_target_cached(src, src->width, src->height);
 
+	uint32_t out_width, out_height;
+	get_packed_size(src->width, src->height, &out_width, &out_height);
 	draw_alpha_packed(tex, src->effect, src->param_image,
-		src->param_multiplier, src->width, src->height * 2);
+		src->param_multiplier, src->width, src->height,
+		out_width, out_height);
 
 	src->rendering = false;
 }
@@ -750,13 +811,17 @@ static void alpha_source_render(void *data, gs_effect_t *effect)
 static uint32_t alpha_source_width(void *data)
 {
 	struct alpha_packer_source_data *src = data;
-	return src->width;
+	uint32_t w, h;
+	get_packed_size(src->width, src->height, &w, &h);
+	return w;
 }
 
 static uint32_t alpha_source_height(void *data)
 {
 	struct alpha_packer_source_data *src = data;
-	return src->height * 2;
+	uint32_t w, h;
+	get_packed_size(src->width, src->height, &w, &h);
+	return h;
 }
 
 /* Source enumeration for property list */
@@ -864,6 +929,11 @@ static const char *get_windows_hevc_fallback_encoder(void)
 #define NVENC_H264_MAX_DIMENSION 4096
 /* NVENC HEVC/AV1 maximum dimension */
 #define NVENC_MAX_DIMENSION 8192
+
+/* VideoToolbox H.264 硬编上限，按 4096x2304 处理；
+ * 原代码只查高度 2304，左右并布局下宽度也可能超限，故补宽度。 */
+#define VT_H264_MAX_WIDTH  4096
+#define VT_H264_MAX_HEIGHT 2304
 
 /* ============================================================================
  * Encoder Configuration Profiles (table-driven) (#3)
@@ -1102,12 +1172,12 @@ static obs_data_t *configure_encoder_settings(
  * ============================================================================ */
 
 /* Calculate output dimensions after applying scale mode.
- * packed_height should already be doubled (RGB + Alpha). */
+ * packed_width/packed_height are already packed (see get_packed_size). */
 static void calculate_scaled_dimensions(
-	uint32_t base_width, uint32_t packed_height, int scale_mode,
+	uint32_t packed_width, uint32_t packed_height, int scale_mode,
 	uint32_t *out_width, uint32_t *out_height)
 {
-	*out_width = base_width;
+	*out_width = packed_width;
 	*out_height = packed_height;
 
 	if (scale_mode == 3) {
@@ -1141,10 +1211,11 @@ static const char *resolve_encoder_id(
 	uint32_t *out_width, uint32_t *out_height)
 {
 #ifdef __APPLE__
-	if (is_h264_hw_encoder(encoder_id) && *out_height > 2304) {
+	if (is_h264_hw_encoder(encoder_id) &&
+	    (*out_height > VT_H264_MAX_HEIGHT || *out_width > VT_H264_MAX_WIDTH)) {
 		blog(LOG_WARNING, "[alpha_packer] H264 hardware encoder does not "
-		     "support height %u, falling back to HEVC hardware encoder",
-		     *out_height);
+		     "support %ux%u, falling back to HEVC hardware encoder",
+		     *out_width, *out_height);
 		encoder_id = "com.apple.videotoolbox.videoencoder.ave.hevc";
 	}
 #elif defined(_WIN32)
@@ -1407,8 +1478,11 @@ static void alpha_source_start_recording(struct alpha_packer_source_data *src)
 		return;
 
 	/* Step 1: Calculate scaled output dimensions (#3) */
+	uint32_t packed_width, packed_height;
+	get_packed_size(src->width, src->height, &packed_width, &packed_height);
+
 	uint32_t out_width, out_height;
-	calculate_scaled_dimensions(src->width, src->height * 2,
+	calculate_scaled_dimensions(packed_width, packed_height,
 	                            src->output_scale, &out_width, &out_height);
 
 	/* Step 2: Resolve encoder with platform-specific fallback (#3) */
@@ -1822,7 +1896,8 @@ EXPORT const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
 	}
 #endif
 #ifdef __APPLE__
-	if (encoder_id && is_h264_hw_encoder(encoder_id) && packed_height > 2304) {
+	if (encoder_id && is_h264_hw_encoder(encoder_id) &&
+	    (packed_height > VT_H264_MAX_HEIGHT || packed_width > VT_H264_MAX_WIDTH)) {
 		return "com.apple.videotoolbox.videoencoder.ave.hevc";
 	}
 #endif
@@ -1830,12 +1905,14 @@ EXPORT const char *alpha_packer_get_fallback_encoder(const char *encoder_id,
 }
 
 /* (#3) Exported for Dock: calculate output dimensions with scale applied.
- * Takes raw source dimensions (pre-packing), applies 2x height and scale. */
+ * Takes raw source dimensions (pre-packing), applies packing layout and scale. */
 EXPORT void alpha_packer_calculate_output_dimensions(
 	uint32_t src_width, uint32_t src_height, int scale_mode,
 	uint32_t *out_width, uint32_t *out_height)
 {
-	calculate_scaled_dimensions(src_width, src_height * 2,
+	uint32_t packed_width, packed_height;
+	get_packed_size(src_width, src_height, &packed_width, &packed_height);
+	calculate_scaled_dimensions(packed_width, packed_height,
 	                            scale_mode, out_width, out_height);
 }
 

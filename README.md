@@ -160,7 +160,16 @@ flowchart LR
     end
 ```
 
-The Alpha channel is stored as a grayscale image in the bottom half (white=opaque, black=transparent). Restore transparency in post-production using track mattes.
+The Alpha channel is stored as a grayscale image (white=opaque, black=transparent). Restore transparency in post-production using track mattes.
+
+The packing direction is chosen from the source shape, always stacking along the short side:
+
+| Source shape | Layout | Example |
+|--------------|--------|---------|
+| Landscape / square (width ≥ height) | Top-bottom: RGB top, Alpha bottom | 1920×1080 → 1920×2160 |
+| Portrait (height > width) | Side-by-side: RGB left, Alpha right | 1080×1920 → 2160×1920 |
+
+Stacking a portrait source vertically would produce frames like 1080×3840, which many hardware decoders (phones, browsers, some editors) cannot play; side-by-side keeps both dimensions at or below 2160.
 
 ## Quick Start
 
@@ -304,45 +313,60 @@ When packed 8K height exceeds NVENC limit (8192):
 
 ## Post-Production
 
-Restore transparency in editing software.
+Restore transparency in editing software. The steps are the same for both layouts; only the sequence size and layer positions differ.
 
-> **File Structure**: For a 4K source (3840×2160), the packed file is 3840×4320 (double height). Top half is RGB color, bottom half is Alpha grayscale (white=opaque, black=transparent).
+> **Identify the layout first**: open the recorded file. If the color image is in the top half, it is **top-bottom** (landscape/square source); if it is in the left half, it is **side-by-side** (portrait source). In the Alpha grayscale, white=opaque, black=transparent.
+>
+> | Layout | Example source | File size | RGB color | Alpha grayscale |
+> |--------|----------------|-----------|-----------|-----------------|
+> | Top-bottom | 3840×2160 | 3840×4320 | Top half | Bottom half |
+> | Side-by-side | 1080×1920 | 2160×1920 | Left half | Right half |
+
+The examples below use landscape 4K (3840×2160) and portrait 1080×1920. For other resolutions, see the reference table at the end.
 
 ### Premiere Pro
 
-For 4K project (scale proportionally for 1080p/2K):
-
-1. **Create Sequence**: Resolution 3840×2160 (original size, not 4320)
+1. **Create Sequence**: Resolution = original source size, not the recorded file size
+   - Top-bottom: 3840×2160 (not 3840×4320)
+   - Side-by-side: 1080×1920 (not 2160×1920)
 2. **Import footage twice**: Drag to timeline, unlink audio keeping only one track
    ```
    V2: alpha_pack.mp4  ← Alpha grayscale layer (matte)
    V1: alpha_pack.mp4  ← RGB color layer (content)
    ```
-3. **Adjust V2 Position**: Effect Controls → Motion → Position = `1920.0, 0.0`
-4. **Adjust V1 Position**: Effect Controls → Motion → Position = `1920.0, 2160.0`
+3. **Adjust V2 Position**: Effect Controls → Motion → Position
+   - Top-bottom: `1920.0, 0.0`
+   - Side-by-side: `0.0, 960.0`
+4. **Adjust V1 Position**: Effect Controls → Motion → Position
+   - Top-bottom: `1920.0, 2160.0`
+   - Side-by-side: `1080.0, 960.0`
 5. **Apply Track Matte**: Add "Track Matte Key" effect to **V1 (content layer)**
    - Matte: Select **Video 2** (Alpha layer)
    - Composite Using: **Matte Luma**
 
 ### After Effects
 
-For 4K composition:
-
-1. **Create Composition**: Resolution 3840×2160
+1. **Create Composition**: Resolution = original source size
+   - Top-bottom: 3840×2160
+   - Side-by-side: 1080×1920
 2. **Add footage twice**:
    ```
    Layer 1: alpha_pack  ← Alpha grayscale layer (matte, on top)
    Layer 2: alpha_pack  ← RGB color layer (content, below)
    ```
-3. **Layer 1 Position**: `1920, 0`
-4. **Layer 2 Position**: `1920, 2160`
+3. **Layer 1 Position**:
+   - Top-bottom: `1920, 0`
+   - Side-by-side: `0, 960`
+4. **Layer 2 Position**:
+   - Top-bottom: `1920, 2160`
+   - Side-by-side: `1080, 960`
 5. **Enable Track Matte column**: Right-click layer name → Columns → Modes
 6. **Set Matte**: Layer 2's track matte select **"Luma Matte 'Layer 1'"**
    - Layer 1 will auto-hide; if not, manually hide it
 
 #### Fix Black Edges: Pre-compose Method (Recommended)
 
-> ⚠️ **Important**: AE and PR have different default Alpha handling modes. Without this step, semi-transparent edges will have black fringing.
+> ⚠️ **Important**: AE and PR have different default Alpha handling modes. Without this step, semi-transparent edges will have black fringing. Required for both layouts.
 
 After completing the track matte setup:
 
@@ -354,14 +378,23 @@ After completing the track matte setup:
    - This effect uses the Alpha channel to reverse-calculate and remove the premultiplied black background
 3. **Done**: Black edges disappear immediately
 
-### Position Reference (4K 3840×2160)
+### Position Reference
 
-| Software | Alpha Matte Layer Position | RGB Content Layer Position | Matte Setting |
-|----------|---------------------------|---------------------------|---------------|
-| Premiere Pro | (1920, 0) | (1920, 2160) | Content layer add Track Matte Key |
-| After Effects | (1920, 0) | (1920, 2160) | Content layer select Luma Matte |
+Positions are the same in PR and AE. Let the original source size be W×H (create the sequence/composition at W×H):
 
-> **Other resolutions**: Scale position values proportionally. For 1080p source, X center is 960, Y offset is 1080.
+| Layout | Alpha Matte Layer Position | RGB Content Layer Position |
+|--------|---------------------------|---------------------------|
+| Top-bottom (landscape/square) | (W/2, 0) | (W/2, H) |
+| Side-by-side (portrait) | (0, H/2) | (W, H/2) |
+
+Common resolutions:
+
+| Source | Layout | File size | Alpha matte layer | RGB content layer |
+|--------|--------|-----------|-------------------|-------------------|
+| 3840×2160 | Top-bottom | 3840×4320 | (1920, 0) | (1920, 2160) |
+| 1920×1080 | Top-bottom | 1920×2160 | (960, 0) | (960, 1080) |
+| 2160×3840 | Side-by-side | 4320×3840 | (0, 1920) | (2160, 1920) |
+| 1080×1920 | Side-by-side | 2160×1920 | (0, 960) | (1080, 960) |
 
 ## Filter Mode (Optional)
 
