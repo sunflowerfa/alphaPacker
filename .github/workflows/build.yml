@@ -168,7 +168,7 @@ jobs:
       - name: Configure CMake
         shell: pwsh
         run: |
-          cmake -B build -G "Visual Studio 17 2022" -A x64 `
+          cmake -B build -A x64 `
             -DOBS_DIR="${{ github.workspace }}/obs-studio" `
             -DCMAKE_PREFIX_PATH="${{ env.Qt6_DIR }}"
 
